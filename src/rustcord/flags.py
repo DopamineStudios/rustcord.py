@@ -22,7 +22,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 """
 
-from __future__ import annotations
+from . import _rustcord
 
 from functools import reduce
 from operator import or_
@@ -155,16 +155,14 @@ def fill_with_flags(*, inverted: bool = False) -> Callable[[Type[BF]], Type[BF]]
 
 
 # n.b. flags must inherit from this and use the decorator above
-class BaseFlags:
+class BaseFlags(_rustcord.PyBitFlags):
     VALID_FLAGS: ClassVar[Dict[str, int]]
     DEFAULT_VALUE: ClassVar[int]
 
-    value: int
-
-    __slots__ = ('value',)
+    __slots__ = ()
 
     def __init__(self, **kwargs: bool):
-        self.value = self.DEFAULT_VALUE
+        super().__init__(self.DEFAULT_VALUE)
         for key, value in kwargs.items():
             if key not in self.VALID_FLAGS:
                 raise TypeError(f'{key!r} is not a valid flag name.')
@@ -224,17 +222,6 @@ class BaseFlags:
 
             if isinstance(value, flag_value):
                 yield (name, self._has_flag(value.flag))
-
-    def _has_flag(self, o: int) -> bool:
-        return (self.value & o) == o
-
-    def _set_flag(self, o: int, toggle: bool) -> None:
-        if toggle is True:
-            self.value |= o
-        elif toggle is False:
-            self.value &= ~o
-        else:
-            raise TypeError(f'Value to set for {self.__class__.__name__} must be a bool.')
 
 
 @fill_with_flags(inverted=True)

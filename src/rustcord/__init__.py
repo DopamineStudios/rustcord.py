@@ -18,7 +18,6 @@ __path__ = __import__("pkgutil").extend_path(__path__, __name__)
 
 from .activity import *
 from .asset import *
-from .backoff import *
 from .collectible import *
 from .colour import *
 from .embeds import *
@@ -27,13 +26,12 @@ from .errors import *
 from .file import *
 from .flags import *
 from .mentions import *
-from .mixins import *
 from .object import *
 from .partial_emoji import *
 from .permissions import *
 from .primary_guild import *
 from .raw_models import *
-from .utils import *
+from . import utils as utils
 
 
 class VersionInfo(NamedTuple):
@@ -52,11 +50,12 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 # Backwards compatibility hack for MissingApplicationID if app_commands is not yet loaded
 try:
-    from .app_commands import AppCommandError  # type: ignore
+    from .errors import MissingApplicationID, ClientException
+    from .app_commands import AppCommandError
 
     if len(MissingApplicationID.__bases__) == 1:
         MissingApplicationID.__bases__ = (AppCommandError, ClientException)
-except ImportError:
+except (ImportError, ModuleNotFoundError):
     pass
 
 

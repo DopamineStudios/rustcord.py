@@ -523,6 +523,8 @@ class RawAppCommandPermissionsUpdateEvent(_RawReprMixin):
         self.target_id: int = int(data['id'])
         self.application_id: int = int(data['application_id'])
         self.guild: Guild = state._get_or_create_unavailable_guild(int(data['guild_id']))
+        if AppCommandPermissions is None:
+            raise NotImplementedError('app_commands is not implemented yet in Milestone 1')
         self.permissions: List[AppCommandPermissions] = [
             AppCommandPermissions(data=perm, guild=self.guild, state=state) for perm in data['permissions']
         ]
