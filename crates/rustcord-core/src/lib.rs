@@ -1,7 +1,9 @@
 pub mod flags;
+pub mod http;
 pub mod state;
 
-pub use state::{StateStore, UserData, GuildData, ChannelData, RoleData, MemberData, MessageData};
+pub use state::{ChannelData, GuildData, MemberData, MessageData, RoleData, StateStore, UserData};
+pub use http::HttpClient;
 
 pub fn core_version() -> &'static str {
     "0.1.0"

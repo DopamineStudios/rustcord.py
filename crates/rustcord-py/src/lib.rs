@@ -1,6 +1,7 @@
 use pyo3::prelude::*;
 
 mod flags;
+mod http;
 mod state;
 
 #[pyfunction]
@@ -19,5 +20,6 @@ fn _rustcord(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<state::PyRole>()?;
     m.add_class::<state::PyMember>()?;
     m.add_class::<state::PyMessage>()?;
+    m.add_class::<http::PyHttpClient>()?;
     Ok(())
 }
