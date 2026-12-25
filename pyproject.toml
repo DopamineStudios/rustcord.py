@@ -7,7 +7,9 @@ authors = [
     { name = "smitewashere", email = "singhdivyam664@gmail.com" }
 ]
 requires-python = ">=3.15"
-dependencies = []
+dependencies = [
+    "aiohttp>=3.8.0,<4",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -16,6 +18,7 @@ dev = [
     "pytest>=8.0.0",
     "pytest-xdist>=3.5.0",
     "pytest-cov>=4.1.0",
+    "pytest-asyncio>=0.23.0",
 ]
 
 [build-system]
@@ -30,8 +33,11 @@ python-source = "src"
 [tool.ruff]
 line-length = 100
 target-version = "py315"
+extend-exclude = ["src/rustcord", "tests", "docs"]
 
 [tool.pytest.ini_options]
 minversion = "6.0"
 addopts = "-ra -q"
 testpaths = ["tests"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
