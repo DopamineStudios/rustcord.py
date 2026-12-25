@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "crates/rustcord-core",
+    "crates/rustcord-py",
+]
+resolver = "2"
