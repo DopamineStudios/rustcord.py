@@ -13,5 +13,11 @@ fn _rustcord(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_class::<flags::PyBitFlags>()?;
     m.add_class::<state::PyStateStore>()?;
+    m.add_class::<state::PyUser>()?;
+    m.add_class::<state::PyGuild>()?;
+    m.add_class::<state::PyChannel>()?;
+    m.add_class::<state::PyRole>()?;
+    m.add_class::<state::PyMember>()?;
+    m.add_class::<state::PyMessage>()?;
     Ok(())
 }

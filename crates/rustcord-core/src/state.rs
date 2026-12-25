@@ -1,3 +1,4 @@
+use ahash::RandomState;
 use dashmap::DashMap;
 use smallvec::SmallVec;
 use std::collections::VecDeque;
@@ -83,24 +84,24 @@ pub struct MessageData {
 
 /// Central state store acting as the single source of truth for cached Discord entities.
 pub struct StateStore {
-    pub users: DashMap<u64, Arc<UserData>>,
-    pub guilds: DashMap<u64, Arc<GuildData>>,
-    pub channels: DashMap<u64, Arc<ChannelData>>,
-    pub roles: DashMap<u64, Arc<RoleData>>,
-    pub members: DashMap<(u64, u64), Arc<MemberData>>, // (guild_id, user_id) -> MemberData
-    pub messages: DashMap<u64, VecDeque<Arc<MessageData>>>, // channel_id -> message ring buffer
+    pub users: DashMap<u64, Arc<UserData>, RandomState>,
+    pub guilds: DashMap<u64, Arc<GuildData>, RandomState>,
+    pub channels: DashMap<u64, Arc<ChannelData>, RandomState>,
+    pub roles: DashMap<u64, Arc<RoleData>, RandomState>,
+    pub members: DashMap<(u64, u64), Arc<MemberData>, RandomState>, // (guild_id, user_id) -> MemberData
+    pub messages: DashMap<u64, VecDeque<Arc<MessageData>>, RandomState>, // channel_id -> message ring buffer
     pub max_messages: usize,
 }
 
 impl StateStore {
     pub fn new(max_messages: usize) -> Self {
         Self {
-            users: DashMap::new(),
-            guilds: DashMap::new(),
-            channels: DashMap::new(),
-            roles: DashMap::new(),
-            members: DashMap::new(),
-            messages: DashMap::new(),
+            users: DashMap::with_hasher(RandomState::default()),
+            guilds: DashMap::with_hasher(RandomState::default()),
+            channels: DashMap::with_hasher(RandomState::default()),
+            roles: DashMap::with_hasher(RandomState::default()),
+            members: DashMap::with_hasher(RandomState::default()),
+            messages: DashMap::with_hasher(RandomState::default()),
             max_messages,
         }
     }
@@ -113,12 +114,23 @@ impl StateStore {
         self.users.get(&id).map(|r| r.value().clone())
     }
 
+    pub fn remove_user(&self, id: u64) {
+        self.users.remove(&id);
+    }
+
     pub fn add_guild(&self, guild: GuildData) {
         self.guilds.insert(guild.id, Arc::new(guild));
     }
 
     pub fn get_guild(&self, id: u64) -> Option<Arc<GuildData>> {
         self.guilds.get(&id).map(|r| r.value().clone())
+    }
+
+    pub fn remove_guild(&self, guild_id: u64) {
+        self.guilds.remove(&guild_id);
+        self.members.retain(|&(gid, _), _| gid != guild_id);
+        self.roles.retain(|_, r| r.guild_id != guild_id);
+        self.channels.retain(|_, c| c.guild_id != Some(guild_id));
     }
 
     pub fn add_channel(&self, channel: ChannelData) {
@@ -129,12 +141,21 @@ impl StateStore {
         self.channels.get(&id).map(|r| r.value().clone())
     }
 
+    pub fn remove_channel(&self, channel_id: u64) {
+        self.channels.remove(&channel_id);
+        self.messages.remove(&channel_id);
+    }
+
     pub fn add_role(&self, role: RoleData) {
         self.roles.insert(role.id, Arc::new(role));
     }
 
     pub fn get_role(&self, id: u64) -> Option<Arc<RoleData>> {
         self.roles.get(&id).map(|r| r.value().clone())
+    }
+
+    pub fn remove_role(&self, role_id: u64) {
+        self.roles.remove(&role_id);
     }
 
     pub fn add_member(&self, member: MemberData) {
@@ -146,7 +167,14 @@ impl StateStore {
         self.members.get(&(guild_id, user_id)).map(|r| r.value().clone())
     }
 
+    pub fn remove_member(&self, guild_id: u64, user_id: u64) {
+        self.members.remove(&(guild_id, user_id));
+    }
+
     pub fn add_message(&self, message: MessageData) {
+        if self.max_messages == 0 {
+            return;
+        }
         let channel_id = message.channel_id;
         let max = self.max_messages;
         self.messages.entry(channel_id).or_insert_with(VecDeque::new);
@@ -163,6 +191,12 @@ impl StateStore {
             queue.iter().cloned().collect()
         } else {
             Vec::new()
+        }
+    }
+
+    pub fn remove_message(&self, channel_id: u64, message_id: u64) {
+        if let Some(mut queue) = self.messages.get_mut(&channel_id) {
+            queue.retain(|m| m.id != message_id);
         }
     }
 
@@ -235,5 +269,9 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].id, 2);
         assert_eq!(msgs[1].id, 3);
+
+        // Test removal & cascade
+        store.remove_user(123);
+        assert!(store.get_user(123).is_none());
     }
 }

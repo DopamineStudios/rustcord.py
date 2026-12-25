@@ -12,3 +12,4 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = "0.30"
 rustcord-core = { path = "../rustcord-core" }
+smallvec = { version = "1.13", features = ["serde"] }
