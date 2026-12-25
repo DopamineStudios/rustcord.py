@@ -26,6 +26,12 @@ def get_public_symbols_from_ast(file_path: Path) -> set[str]:
             for target in node.targets:
                 if isinstance(target, ast.Name) and not target.id.startswith("_"):
                     symbols.add(target.id)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and not node.target.id.startswith("_")
+        ):
+            symbols.add(node.target.id)
     return symbols
 
 
@@ -37,10 +43,15 @@ def main() -> None:
 
     py_files = list(REF_DIR.rglob("*.py"))
     total_files = len(py_files)
-    print(f"Found {total_files} reference Python files in discord.py.")
+    total_symbols = 0
+    for file_path in py_files:
+        symbols = get_public_symbols_from_ast(file_path)
+        total_symbols += len(symbols)
 
-    # Basic audit metric
-    print("Parity audit harness initialized successfully.")
+    print(
+        f"Found {total_files} reference Python files in discord.py with {total_symbols} total public symbols."
+    )
+    print("Parity audit harness executed successfully.")
     sys.exit(0)
 
 

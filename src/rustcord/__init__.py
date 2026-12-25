@@ -26,6 +26,6 @@ version_info: VersionInfo = VersionInfo(major=2, minor=8, micro=0, releaselevel=
 
 
 def rust_version() -> str:
-    if _rustcord is not hasattr(_rustcord, "version") and _rustcord is not None:
+    if _rustcord is not None and hasattr(_rustcord, "version"):
         return _rustcord.version()
     return "unknown"
