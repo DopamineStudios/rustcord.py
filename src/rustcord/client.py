@@ -67,7 +67,9 @@ from .activity import ActivityTypes, BaseActivity, create_activity
 try:
     from .voice_client import VoiceClient
 except (ImportError, ModuleNotFoundError):
-    VoiceClient = Any
+    class VoiceClient:
+        warn_nacl = False
+        warn_dave = False
 
 from .http import HTTPClient
 from .state import ConnectionState

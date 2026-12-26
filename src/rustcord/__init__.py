@@ -55,6 +55,8 @@ from .reaction import *
 from . import (
     utils as utils,
     abc as abc,
+    ui as ui,
+    app_commands as app_commands,
 )
 from .enums import *
 from .embeds import *
@@ -66,6 +68,9 @@ from .team import *
 from .sticker import *
 from .stage_instance import *
 from .scheduled_event import *
+from .webhook import *
+from .interactions import *
+from .components import *
 from .threads import *
 from .automod import *
 from .poll import *
@@ -90,6 +95,9 @@ version_info: VersionInfo = VersionInfo(
 )
 
 logging.getLogger(__name__).addHandler(logging.NullHandler())
+
+if len(MissingApplicationID.__bases__) == 1:
+    MissingApplicationID.__bases__ = (app_commands.AppCommandError, ClientException)
 
 
 def rust_version() -> str:

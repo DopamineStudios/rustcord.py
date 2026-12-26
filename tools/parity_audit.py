@@ -97,12 +97,48 @@ def main() -> None:
         Path("voice_state.py"),
         Path("welcome_screen.py"),
         Path("widget.py"),
+        Path("interactions.py"),
+        Path("components.py"),
+        Path("webhook/__init__.py"),
+        Path("webhook/async_.py"),
+        Path("webhook/sync.py"),
+        Path("ui/__init__.py"),
+        Path("ui/item.py"),
+        Path("ui/view.py"),
+        Path("ui/dynamic.py"),
+        Path("ui/modal.py"),
+        Path("ui/action_row.py"),
+        Path("ui/button.py"),
+        Path("ui/select.py"),
+        Path("ui/text_input.py"),
+        Path("ui/checkbox.py"),
+        Path("ui/radio.py"),
+        Path("ui/file_upload.py"),
+        Path("ui/container.py"),
+        Path("ui/section.py"),
+        Path("ui/separator.py"),
+        Path("ui/text_display.py"),
+        Path("ui/media_gallery.py"),
+        Path("ui/thumbnail.py"),
+        Path("ui/file.py"),
+        Path("ui/label.py"),
+        Path("app_commands/__init__.py"),
+        Path("app_commands/tree.py"),
+        Path("app_commands/commands.py"),
+        Path("app_commands/checks.py"),
+        Path("app_commands/errors.py"),
+        Path("app_commands/installs.py"),
+        Path("app_commands/models.py"),
+        Path("app_commands/namespace.py"),
+        Path("app_commands/transformers.py"),
+        Path("app_commands/translator.py"),
     }
 
     src_files = {
         p.relative_to(SRC_DIR)
         for p in SRC_DIR.rglob("*.py")
-        if p.name != "__pycache__" and (p.name == "_types.py" or not p.name.startswith("_"))
+        if p.name != "__pycache__"
+        and (p.name in ("_types.py", "__init__.py") or not p.name.startswith("_"))
     }
     unimplemented_core = core_milestone_files - src_files
     if unimplemented_core:

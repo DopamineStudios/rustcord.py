@@ -39,6 +39,16 @@ from . import __version__
 _log = logging.getLogger(__name__)
 
 
+async def json_or_text(response: aiohttp.ClientResponse) -> Union[Dict[str, Any], str]:
+    text = await response.text(encoding='utf-8')
+    try:
+        if response.headers.get('content-type', '').startswith('application/json'):
+            return json.loads(text)
+    except Exception:
+        pass
+    return text
+
+
 class MultipartParameters(NamedTuple):
     payload: Optional[Dict[str, Any]]
     multipart: Optional[List[Dict[str, Any]]]
@@ -150,10 +160,14 @@ class HTTPClient:
         try:
             self.loop: asyncio.AbstractEventLoop = loop or asyncio.get_running_loop()
         except RuntimeError:
-            self.loop = loop or asyncio.get_event_loop()
+            try:
+                self.loop = loop or asyncio.get_event_loop()
+            except RuntimeError:
+                self.loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(self.loop)
         self.connector: Optional[aiohttp.BaseConnector] = connector
         self._client = _PyHttpClient()
-        self.__session: aiohttp.ClientSession = aiohttp.ClientSession(connector=connector, connector_owner=connector is None)
+        self.__session: Optional[aiohttp.ClientSession] = None
         self.token: Optional[str] = None
         self.proxy: Optional[str] = proxy
         self.proxy_auth: Optional[aiohttp.BasicAuth] = proxy_auth
@@ -161,6 +175,16 @@ class HTTPClient:
 
         user_agent = 'DiscordBot (https://github.com/Rapptz/discord.py {0}) Python/{1[0]}.{1[1]} aiohttp/{2}'
         self.user_agent: str = user_agent.format(__version__, sys.version_info, aiohttp.__version__)
+
+    @property
+    def session(self) -> aiohttp.ClientSession:
+        if self.__session is None or self.__session.closed:
+            try:
+                self.loop = asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+            self.__session = aiohttp.ClientSession(connector=self.connector, connector_owner=self.connector is None)
+        return self.__session
 
     async def close(self) -> None:
         if self.__session and not self.__session.closed:
@@ -186,9 +210,7 @@ class HTTPClient:
         }
         if compress:
             kwargs['compress'] = compress
-        if self.__session.closed:
-            self.__session = aiohttp.ClientSession(connector=self.connector)
-        return await self.__session.ws_connect(url, **kwargs)
+        return await self.session.ws_connect(url, **kwargs)
 
     async def request(
         self,
