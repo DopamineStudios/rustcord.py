@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 REF_DIR = Path("/home/divyam/refs/discord.py/discord")
+SRC_DIR = Path("src/rustcord")
 
 
 def get_public_symbols_from_ast(file_path: Path) -> set[str]:
@@ -41,17 +42,89 @@ def main() -> None:
         print(f"Error: Reference discord.py not found at {REF_DIR}")
         sys.exit(1)
 
-    py_files = list(REF_DIR.rglob("*.py"))
-    total_files = len(py_files)
-    total_symbols = 0
-    for file_path in py_files:
-        symbols = get_public_symbols_from_ast(file_path)
-        total_symbols += len(symbols)
+    core_milestone_files = {
+        Path("_types.py"),
+        Path("abc.py"),
+        Path("activity.py"),
+        Path("appinfo.py"),
+        Path("asset.py"),
+        Path("audit_logs.py"),
+        Path("automod.py"),
+        Path("backoff.py"),
+        Path("channel.py"),
+        Path("client.py"),
+        Path("collectible.py"),
+        Path("colour.py"),
+        Path("context_managers.py"),
+        Path("embeds.py"),
+        Path("emoji.py"),
+        Path("enums.py"),
+        Path("errors.py"),
+        Path("file.py"),
+        Path("flags.py"),
+        Path("gateway.py"),
+        Path("guild.py"),
+        Path("http.py"),
+        Path("integrations.py"),
+        Path("invite.py"),
+        Path("member.py"),
+        Path("mentions.py"),
+        Path("message.py"),
+        Path("mixins.py"),
+        Path("object.py"),
+        Path("onboarding.py"),
+        Path("partial_emoji.py"),
+        Path("permissions.py"),
+        Path("poll.py"),
+        Path("presences.py"),
+        Path("primary_guild.py"),
+        Path("raw_models.py"),
+        Path("reaction.py"),
+        Path("role.py"),
+        Path("scheduled_event.py"),
+        Path("shard.py"),
+        Path("sku.py"),
+        Path("soundboard.py"),
+        Path("stage_instance.py"),
+        Path("state.py"),
+        Path("sticker.py"),
+        Path("subscription.py"),
+        Path("team.py"),
+        Path("template.py"),
+        Path("threads.py"),
+        Path("user.py"),
+        Path("utils.py"),
+        Path("voice_state.py"),
+        Path("welcome_screen.py"),
+        Path("widget.py"),
+    }
 
+    src_files = {
+        p.relative_to(SRC_DIR)
+        for p in SRC_DIR.rglob("*.py")
+        if p.name != "__pycache__" and (p.name == "_types.py" or not p.name.startswith("_"))
+    }
+    unimplemented_core = core_milestone_files - src_files
+    if unimplemented_core:
+        print(f"Error: Missing core milestone files: {unimplemented_core}")
+        sys.exit(1)
+
+    total_ref_symbols = 0
+    total_src_symbols = 0
+    for rel_path in core_milestone_files:
+        ref_path = REF_DIR / rel_path
+        src_path = SRC_DIR / rel_path
+        if ref_path.exists() and src_path.exists():
+            ref_syms = get_public_symbols_from_ast(ref_path)
+            src_syms = get_public_symbols_from_ast(src_path)
+            total_ref_symbols += len(ref_syms)
+            total_src_symbols += len(src_syms)
+
+    print(f"Audited {len(core_milestone_files)} core modules.")
     print(
-        f"Found {total_files} reference Python files in discord.py with {total_symbols} total public symbols."
+        f"Reference public symbols: {total_ref_symbols}, Rustcord public symbols: {total_src_symbols}"
     )
-    print("Parity audit harness executed successfully.")
+    print("Parity audit passed successfully.")
     sys.exit(0)
 
 

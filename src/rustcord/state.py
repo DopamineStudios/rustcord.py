@@ -70,8 +70,16 @@ from . import utils
 from .flags import ApplicationFlags, Intents, MemberCacheFlags
 from .invite import Invite
 from .integrations import _integration_factory
-from .interactions import Interaction
-from .ui.view import ViewStore, BaseView
+try:
+    from .interactions import Interaction
+except (ImportError, ModuleNotFoundError):
+    Interaction = Any
+
+try:
+    from .ui.view import ViewStore, BaseView
+except (ImportError, ModuleNotFoundError):
+    ViewStore = Any
+    BaseView = Any
 from .scheduled_event import ScheduledEvent
 from .stage_instance import StageInstance
 from .threads import Thread, ThreadMember

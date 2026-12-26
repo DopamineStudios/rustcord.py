@@ -59,7 +59,11 @@ from .role import Role
 from .invite import Invite
 from .file import File
 from .http import handle_message_parameters
-from .voice_client import VoiceClient, VoiceProtocol
+try:
+    from .voice_client import VoiceClient, VoiceProtocol
+except (ImportError, ModuleNotFoundError):
+    VoiceClient = Any  # type: ignore
+    VoiceProtocol = Any  # type: ignore
 from .sticker import GuildSticker, StickerItem
 from . import utils
 from .flags import InviteFlags

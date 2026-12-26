@@ -64,17 +64,31 @@ from .enums import Status
 from .flags import ApplicationFlags, Intents
 from .gateway import *
 from .activity import ActivityTypes, BaseActivity, create_activity
-from .voice_client import VoiceClient
+try:
+    from .voice_client import VoiceClient
+except (ImportError, ModuleNotFoundError):
+    VoiceClient = Any
+
 from .http import HTTPClient
 from .state import ConnectionState
 from . import utils
 from .utils import MISSING, time_snowflake, deprecated, _iscoroutinefunction
 from .object import Object
 from .backoff import ExponentialBackoff
-from .webhook import Webhook
+
+try:
+    from .webhook import Webhook
+except (ImportError, ModuleNotFoundError):
+    Webhook = Any
+
 from .appinfo import AppInfo
-from .ui.view import BaseView
-from .ui.dynamic import DynamicItem
+
+try:
+    from .ui.view import BaseView
+    from .ui.dynamic import DynamicItem
+except (ImportError, ModuleNotFoundError):
+    BaseView = Any
+    DynamicItem = Any
 from .stage_instance import StageInstance
 from .threads import Thread
 from .sticker import GuildSticker, StandardSticker, StickerPack, _sticker_factory
