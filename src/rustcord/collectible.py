@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     )
 
 
-__all__ = ('Collectible',)
+__all__ = ("Collectible",)
 
 
 class Collectible:
@@ -66,27 +66,27 @@ class Collectible:
     """
 
     __slots__ = (
-        'type',
-        'sku_id',
-        'label',
-        'expires_at',
-        'palette',
-        '_state',
-        '_asset',
+        "type",
+        "sku_id",
+        "label",
+        "expires_at",
+        "palette",
+        "_state",
+        "_asset",
     )
 
     def __init__(self, *, state: ConnectionState, type: str, data: CollectiblePayload) -> None:
         self._state: ConnectionState = state
         self.type: CollectibleType = try_enum(CollectibleType, type)
-        self._asset: str = data['asset']
-        self.sku_id: int = int(data['sku_id'])
-        self.label: str = data['label']
-        self.expires_at: Optional[datetime] = parse_time(data.get('expires_at'))
+        self._asset: str = data["asset"]
+        self.sku_id: int = int(data["sku_id"])
+        self.label: str = data["label"]
+        self.expires_at: Optional[datetime] = parse_time(data.get("expires_at"))
 
         # nameplate
         self.palette: Optional[NameplatePalette]
         try:
-            self.palette = try_enum(NameplatePalette, data['palette'])  # type: ignore
+            self.palette = try_enum(NameplatePalette, data["palette"])  # type: ignore
         except KeyError:
             self.palette = None
 
@@ -101,9 +101,9 @@ class Collectible:
         return Asset._from_user_collectible(self._state, self._asset, animated=True)
 
     def __repr__(self) -> str:
-        attrs = ['sku_id']
+        attrs = ["sku_id"]
         if self.palette:
-            attrs.append('palette')
+            attrs.append("palette")
 
-        joined_attrs = ' '.join(f'{attr}={getattr(self, attr)!r}' for attr in attrs)
-        return f'<{self.type.name.title()} {joined_attrs}>'
+        joined_attrs = " ".join(f"{attr}={getattr(self, attr)!r}" for attr in attrs)
+        return f"<{self.type.name.title()} {joined_attrs}>"

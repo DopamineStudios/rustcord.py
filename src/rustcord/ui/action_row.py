@@ -44,7 +44,14 @@ from typing import (
 
 from .item import Item, ContainedItemCallbackType as ItemCallbackType, _ItemCallback
 from .button import Button, button as _button
-from .select import select as _select, Select, UserSelect, RoleSelect, ChannelSelect, MentionableSelect
+from .select import (
+    select as _select,
+    Select,
+    UserSelect,
+    RoleSelect,
+    ChannelSelect,
+    MentionableSelect,
+)
 from ..components import ActionRow as ActionRowComponent
 from ..enums import ButtonStyle, ComponentType, ChannelType
 from ..partial_emoji import PartialEmoji
@@ -68,12 +75,12 @@ if TYPE_CHECKING:
     from .container import Container
     from .dynamic import DynamicItem
 
-    SelectCallbackDecorator = Callable[[ItemCallbackType['S', BaseSelectT]], BaseSelectT]
+    SelectCallbackDecorator = Callable[[ItemCallbackType["S", BaseSelectT]], BaseSelectT]
 
-S = TypeVar('S', bound=Union['ActionRow', 'Container', 'LayoutView'], covariant=True)
-V = TypeVar('V', bound='LayoutView', covariant=True)
+S = TypeVar("S", bound=Union["ActionRow", "Container", "LayoutView"], covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('ActionRow',)
+__all__ = ("ActionRow",)
 
 
 class ActionRow(Item[V]):
@@ -121,7 +128,7 @@ class ActionRow(Item[V]):
 
     __action_row_children_items__: ClassVar[List[ItemCallbackType[Self, Any]]] = []
     __discord_ui_action_row__: ClassVar[bool] = True
-    __item_repr_attributes__ = ('id',)
+    __item_repr_attributes__ = ("id",)
 
     def __init__(
         self,
@@ -135,7 +142,7 @@ class ActionRow(Item[V]):
             self.add_item(child)
 
         if self._weight > 5:
-            raise ValueError('maximum number of children exceeded')
+            raise ValueError("maximum number of children exceeded")
 
         self.id = id
 
@@ -145,16 +152,16 @@ class ActionRow(Item[V]):
         children: Dict[str, ItemCallbackType[Self, Any]] = {}
         for base in reversed(cls.__mro__):
             for name, member in base.__dict__.items():
-                if hasattr(member, '__discord_ui_model_type__'):
+                if hasattr(member, "__discord_ui_model_type__"):
                     children[name] = member
 
         if len(children) > 5:
-            raise TypeError('ActionRow cannot have more than 5 children')
+            raise TypeError("ActionRow cannot have more than 5 children")
 
         cls.__action_row_children_items__ = list(children.values())
 
     def __repr__(self) -> str:
-        return f'<{self.__class__.__name__} children={len(self._children)}>'
+        return f"<{self.__class__.__name__} children={len(self._children)}>"
 
     def _init_children(self) -> List[Item[Any]]:
         children = []
@@ -264,13 +271,13 @@ class ActionRow(Item[V]):
         """
 
         if not isinstance(item, Item):
-            raise TypeError(f'expected Item not {item.__class__.__name__}')
+            raise TypeError(f"expected Item not {item.__class__.__name__}")
 
         if (self._weight + item.width) > 5:
-            raise ValueError('maximum number of children exceeded')
+            raise ValueError("maximum number of children exceeded")
 
         if len(self._children) >= 5:
-            raise ValueError('maximum number of children exceeded')
+            raise ValueError("maximum number of children exceeded")
 
         if self._view:
             self._view._add_count(1)
@@ -346,11 +353,11 @@ class ActionRow(Item[V]):
             components.append(component.to_component_dict())
 
         base = {
-            'type': self.type.value,
-            'components': components,
+            "type": self.type.value,
+            "components": components,
         }
         if self.id is not None:
-            base['id'] = self.id
+            base["id"] = self.id
         return base
 
     def button(

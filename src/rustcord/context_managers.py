@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from types import TracebackType
 
-    BE = TypeVar('BE', bound=BaseException)
+    BE = TypeVar("BE", bound=BaseException)
 
 # fmt: off
 __all__ = (
@@ -45,7 +45,7 @@ def _typing_done_callback(fut: asyncio.Future) -> None:
     # just retrieve any exception and call it a day
     try:
         fut.exception()
-    except (asyncio.CancelledError, Exception):
+    except asyncio.CancelledError, Exception:
         pass
 
 

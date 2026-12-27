@@ -32,9 +32,9 @@ from .utils import cached_slot_property, MISSING
 from . import utils
 
 __all__ = (
-    'Onboarding',
-    'OnboardingPrompt',
-    'OnboardingPromptOption',
+    "Onboarding",
+    "OnboardingPrompt",
+    "OnboardingPromptOption",
 )
 
 
@@ -94,15 +94,15 @@ class OnboardingPromptOption(Hashable):
     """
 
     __slots__ = (
-        'title',
-        'emoji',
-        'description',
-        'id',
-        'channel_ids',
-        'role_ids',
-        '_guild',
-        '_cs_channels',
-        '_cs_roles',
+        "title",
+        "emoji",
+        "description",
+        "id",
+        "channel_ids",
+        "role_ids",
+        "_guild",
+        "_cs_channels",
+        "_cs_roles",
     )
 
     def __init__(
@@ -118,39 +118,51 @@ class OnboardingPromptOption(Hashable):
         self.title: str = title
         self.description: Optional[str] = description
         self.emoji: Optional[Union[Emoji, PartialEmoji]] = (
-            PartialEmoji.from_str(emoji) if isinstance(emoji, str) else emoji if emoji is not MISSING else None
+            PartialEmoji.from_str(emoji)
+            if isinstance(emoji, str)
+            else emoji
+            if emoji is not MISSING
+            else None
         )
 
         self.channel_ids: Set[int] = (
-            {c.id if not isinstance(c, int) else c for c in channels} if channels is not MISSING else set()
+            {c.id if not isinstance(c, int) else c for c in channels}
+            if channels is not MISSING
+            else set()
         )
-        self.role_ids: Set[int] = {c.id if not isinstance(c, int) else c for c in roles} if roles is not MISSING else set()
+        self.role_ids: Set[int] = (
+            {c.id if not isinstance(c, int) else c for c in roles}
+            if roles is not MISSING
+            else set()
+        )
         self._guild: Optional[Guild] = None
 
     def __repr__(self) -> str:
-        return f'<OnboardingPromptOption id={self.id!r} title={self.title!r} emoji={self.emoji!r}>'
+        return f"<OnboardingPromptOption id={self.id!r} title={self.title!r} emoji={self.emoji!r}>"
 
     @classmethod
     def from_dict(cls, *, data: PromptOptionPayload, state: ConnectionState, guild: Guild) -> Self:
         instance = cls(
-            title=data['title'],
-            description=data['description'],
-            emoji=state.get_emoji_from_partial_payload(data['emoji']) if 'emoji' in data else MISSING,
-            channels=[int(id) for id in data['channel_ids']],
-            roles=[int(id) for id in data['role_ids']],
+            title=data["title"],
+            description=data["description"],
+            emoji=state.get_emoji_from_partial_payload(data["emoji"])
+            if "emoji" in data
+            else MISSING,
+            channels=[int(id) for id in data["channel_ids"]],
+            roles=[int(id) for id in data["role_ids"]],
         )
         instance._guild = guild
-        instance.id = int(data['id'])
+        instance.id = int(data["id"])
         return instance
 
     def to_dict(
         self,
     ) -> CreatePromptOptionPayload:
         res: CreatePromptOptionPayload = {
-            'title': self.title,
-            'description': self.description,
-            'channel_ids': list(self.channel_ids),
-            'role_ids': list(self.role_ids),
+            "title": self.title,
+            "description": self.description,
+            "channel_ids": list(self.channel_ids),
+            "role_ids": list(self.role_ids),
         }
         if self.emoji:
             res.update((self.emoji._to_partial())._to_onboarding_prompt_option_payload())  # type: ignore
@@ -166,10 +178,12 @@ class OnboardingPromptOption(Hashable):
             If the prompt option was created manually.
         """
         if self._guild is None:
-            raise ValueError('This prompt does not have an associated guild because it was created manually.')
+            raise ValueError(
+                "This prompt does not have an associated guild because it was created manually."
+            )
         return self._guild
 
-    @cached_slot_property('_cs_channels')
+    @cached_slot_property("_cs_channels")
     def channels(self) -> List[Union[GuildChannel, Thread]]:
         """List[Union[:class:`abc.GuildChannel`, :class:`Thread`]]: The list of channels which will be made visible if this option is selected.
 
@@ -181,7 +195,7 @@ class OnboardingPromptOption(Hashable):
         it = filter(None, map(self.guild._resolve_channel, self.channel_ids))
         return utils._unique(it)
 
-    @cached_slot_property('_cs_roles')
+    @cached_slot_property("_cs_roles")
     def roles(self) -> List[Role]:
         """List[:class:`Role`]: The list of roles given to the user if this option is selected.
 
@@ -238,14 +252,14 @@ class OnboardingPrompt:
     """
 
     __slots__ = (
-        'id',
-        'type',
-        'title',
-        'options',
-        'single_select',
-        'required',
-        'in_onboarding',
-        '_guild',
+        "id",
+        "type",
+        "title",
+        "options",
+        "single_select",
+        "required",
+        "in_onboarding",
+        "_guild",
     )
 
     def __init__(
@@ -269,33 +283,33 @@ class OnboardingPrompt:
         self._guild: Optional[Guild] = None
 
     def __repr__(self) -> str:
-        return f'<OnboardingPrompt id={self.id!r} title={self.title!r}, type={self.type!r}>'
+        return f"<OnboardingPrompt id={self.id!r} title={self.title!r}, type={self.type!r}>"
 
     @classmethod
     def from_dict(cls, *, data: PromptPayload, state: ConnectionState, guild: Guild) -> Self:
         instance = cls(
-            type=try_enum(OnboardingPromptType, data['type']),
-            title=data['title'],
+            type=try_enum(OnboardingPromptType, data["type"]),
+            title=data["title"],
             options=[
                 OnboardingPromptOption.from_dict(data=option_data, state=state, guild=guild)  # type: ignore
-                for option_data in data['options']
+                for option_data in data["options"]
             ],
-            single_select=data['single_select'],
-            required=data['required'],
-            in_onboarding=data['in_onboarding'],
+            single_select=data["single_select"],
+            required=data["required"],
+            in_onboarding=data["in_onboarding"],
         )
-        instance.id = int(data['id'])
+        instance.id = int(data["id"])
         return instance
 
     def to_dict(self, *, id: int) -> PromptPayload:
         return {
-            'id': id,
-            'type': self.type.value,
-            'title': self.title,
-            'options': [option.to_dict() for option in self.options],
-            'single_select': self.single_select,
-            'required': self.required,
-            'in_onboarding': self.in_onboarding,
+            "id": id,
+            "type": self.type.value,
+            "title": self.title,
+            "options": [option.to_dict() for option in self.options],
+            "single_select": self.single_select,
+            "required": self.required,
+            "in_onboarding": self.in_onboarding,
         }
 
     @property
@@ -308,7 +322,9 @@ class OnboardingPrompt:
             If the prompt was created manually.
         """
         if self._guild is None:
-            raise ValueError('This prompt does not have an associated guild because it was created manually.')
+            raise ValueError(
+                "This prompt does not have an associated guild because it was created manually."
+            )
         return self._guild
 
     def get_option(self, option_id: int, /) -> Optional[OnboardingPromptOption]:
@@ -336,29 +352,32 @@ class Onboarding:
     """
 
     __slots__ = (
-        '_state',
-        '_cs_default_channels',
-        'guild',
-        'prompts',
-        'default_channel_ids',
-        'enabled',
-        'mode',
+        "_state",
+        "_cs_default_channels",
+        "guild",
+        "prompts",
+        "default_channel_ids",
+        "enabled",
+        "mode",
     )
 
     def __init__(self, *, data: OnboardingPayload, guild: Guild, state: ConnectionState) -> None:
         self._state: ConnectionState = state
         self.guild: Guild = guild
-        self.default_channel_ids: Set[int] = {int(channel_id) for channel_id in data['default_channel_ids']}
+        self.default_channel_ids: Set[int] = {
+            int(channel_id) for channel_id in data["default_channel_ids"]
+        }
         self.prompts: List[OnboardingPrompt] = [
-            OnboardingPrompt.from_dict(data=prompt_data, state=state, guild=guild) for prompt_data in data['prompts']
+            OnboardingPrompt.from_dict(data=prompt_data, state=state, guild=guild)
+            for prompt_data in data["prompts"]
         ]
-        self.enabled: bool = data['enabled']
-        self.mode: OnboardingMode = try_enum(OnboardingMode, data.get('mode', 0))
+        self.enabled: bool = data["enabled"]
+        self.mode: OnboardingMode = try_enum(OnboardingMode, data.get("mode", 0))
 
     def __repr__(self) -> str:
-        return f'<Onboarding guild={self.guild!r} enabled={self.enabled!r} mode={self.mode!r}>'
+        return f"<Onboarding guild={self.guild!r} enabled={self.enabled!r} mode={self.mode!r}>"
 
-    @cached_slot_property('_cs_default_channels')
+    @cached_slot_property("_cs_default_channels")
     def default_channels(self) -> List[Union[GuildChannel, Thread]]:
         """List[Union[:class:`abc.GuildChannel`, :class:`Thread`]]: The list of channels exposed to a new user by default."""
         it = filter(None, map(self.guild._resolve_channel, self.default_channel_ids))

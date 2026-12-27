@@ -184,13 +184,13 @@ class _ViewWeights:
             if weight + item.width <= 5:
                 return index
 
-        raise ValueError('could not find open space for item')
+        raise ValueError("could not find open space for item")
 
     def add_item(self, item: Item) -> None:
         if item.row is not None:
             total = self.weights[item.row] + item.width
             if total > 5:
-                raise ValueError(f'item would not fit at row {item.row} ({total} > 5 width)')
+                raise ValueError(f"item would not fit at row {item.row} ({total} > 5 width)")
             self.weights[item.row] = total
             item._rendered_row = item.row
         else:
@@ -208,7 +208,7 @@ class _ViewWeights:
 
 
 class _ViewCacheSnapshot:
-    __slots__ = ('items', 'dynamic_items')
+    __slots__ = ("items", "dynamic_items")
 
     def __init__(self) -> None:
         self.items: Set[Tuple[int, str]] = set()
@@ -222,7 +222,7 @@ class _ViewCacheSnapshot:
         return self
 
     def __repr__(self) -> str:
-        return f'<_ViewCacheSnapshot items={self.items!r} dynamic_items={self.dynamic_items!r}>'
+        return f"<_ViewCacheSnapshot items={self.items!r} dynamic_items={self.dynamic_items!r}>"
 
 
 class BaseView:
@@ -253,7 +253,7 @@ class BaseView:
         return False
 
     def __repr__(self) -> str:
-        return f'<{self.__class__.__name__} timeout={self.timeout} children={len(self._children)}>'
+        return f"<{self.__class__.__name__} timeout={self.timeout} children={len(self._children)}>"
 
     def _init_children(self) -> List[Item[Self]]:
         children = []
@@ -264,7 +264,7 @@ class BaseView:
                 item = raw.copy()
                 setattr(self, name, item)
                 item._update_view(self)
-                parent = getattr(item, '__discord_ui_parent__', None)
+                parent = getattr(item, "__discord_ui_parent__", None)
                 if parent and parent._view is None:
                     parent._update_view(self)
                 children.append(item)
@@ -276,7 +276,7 @@ class BaseView:
                 if isinstance(item, Select):
                     item.options = [option.copy() for option in item.options]
                 setattr(self, raw.__name__, item)
-                parent = getattr(raw, '__discord_ui_parent__', None)
+                parent = getattr(raw, "__discord_ui_parent__", None)
                 if parent:
                     parents.get(parent, parent)._children.append(item)
                     continue
@@ -383,7 +383,9 @@ class BaseView:
         return self._total_children
 
     @classmethod
-    def from_message(cls, message: Message, /, *, timeout: Optional[float] = 180.0) -> Union[View, LayoutView]:
+    def from_message(
+        cls, message: Message, /, *, timeout: Optional[float] = 180.0
+    ) -> Union[View, LayoutView]:
         """Converts a message's components into a :class:`View`
         or :class:`LayoutView`.
 
@@ -415,7 +417,7 @@ class BaseView:
         elif issubclass(cls, LayoutView):
             view_cls = LayoutView
         else:
-            raise TypeError('unreachable exception')
+            raise TypeError("unreachable exception")
 
         view = view_cls(timeout=timeout)
         row = 0
@@ -428,7 +430,9 @@ class BaseView:
                     # this error should never be raised, because ActionRows can only
                     # contain items that View accepts, but check anyways
                     if item._is_v2():
-                        raise ValueError(f'{item.__class__.__name__} cannot be added to {view.__class__.__name__}')
+                        raise ValueError(
+                            f"{item.__class__.__name__} cannot be added to {view.__class__.__name__}"
+                        )
                     view.add_item(item)
                 row += 1
                 continue
@@ -437,7 +441,9 @@ class BaseView:
             item.row = row
 
             if item._is_v2() and not view._is_layout():
-                raise ValueError(f'{item.__class__.__name__} cannot be added to {view.__class__.__name__}')
+                raise ValueError(
+                    f"{item.__class__.__name__} cannot be added to {view.__class__.__name__}"
+                )
 
             view.add_item(item)
             row += 1
@@ -466,7 +472,7 @@ class BaseView:
         """
 
         if not isinstance(item, Item):
-            raise TypeError(f'expected Item not {item.__class__.__name__}')
+            raise TypeError(f"expected Item not {item.__class__.__name__}")
 
         self._add_count(item._total_count)
         item._update_view(self)
@@ -565,7 +571,9 @@ class BaseView:
         """
         pass
 
-    async def on_error(self, interaction: Interaction[ClientT], error: Exception, item: Item[Any], /) -> None:
+    async def on_error(
+        self, interaction: Interaction[ClientT], error: Exception, item: Item[Any], /
+    ) -> None:
         """|coro|
 
         A callback that is called when an item's callback or :meth:`interaction_check`
@@ -582,13 +590,15 @@ class BaseView:
         item: :class:`Item`
             The item that failed the dispatch.
         """
-        _log.error('Ignoring exception in view %r for item %r', self, item, exc_info=error)
+        _log.error("Ignoring exception in view %r for item %r", self, item, exc_info=error)
 
     async def _scheduled_task(self, item: Item[Any], interaction: Interaction[ClientT]):
         try:
             item._refresh_state(interaction, interaction.data)  # type: ignore
 
-            allow = await item._run_checks(interaction) and await self.interaction_check(interaction)
+            allow = await item._run_checks(interaction) and await self.interaction_check(
+                interaction
+            )
             if not allow:
                 return
 
@@ -617,13 +627,17 @@ class BaseView:
             self.__cancel_callback = None
 
         self.__stopped.set_result(True)
-        asyncio.create_task(self.on_timeout(), name=f'discord-ui-view-timeout-{self.id}')
+        asyncio.create_task(self.on_timeout(), name=f"discord-ui-view-timeout-{self.id}")
 
-    def _dispatch_item(self, item: Item[Any], interaction: Interaction[ClientT]) -> Optional[asyncio.Task[None]]:
+    def _dispatch_item(
+        self, item: Item[Any], interaction: Interaction[ClientT]
+    ) -> Optional[asyncio.Task[None]]:
         if self.__stopped is None or self.__stopped.done():
             return None
 
-        return asyncio.create_task(self._scheduled_task(item, interaction), name=f'discord-ui-view-dispatch-{self.id}')
+        return asyncio.create_task(
+            self._scheduled_task(item, interaction), name=f"discord-ui-view-dispatch-{self.id}"
+        )
 
     def _refresh(self, components: List[Component]) -> None:
         # fmt: off
@@ -635,14 +649,17 @@ class BaseView:
         # fmt: on
 
         for component in _walk_all_components(components):
-            custom_id = getattr(component, 'custom_id', None)
+            custom_id = getattr(component, "custom_id", None)
             if custom_id is None:
                 continue
 
             try:
                 older = old_state[custom_id]
             except KeyError:
-                _log.debug('View interaction referenced an unknown item custom_id %s. Discarding', custom_id)
+                _log.debug(
+                    "View interaction referenced an unknown item custom_id %s. Discarding",
+                    custom_id,
+                )
                 continue
             else:
                 older._refresh_component(component)
@@ -748,13 +765,13 @@ class View(BaseView):
         children: Dict[str, ItemLike] = {}
         for base in reversed(cls.__mro__):
             for name, member in base.__dict__.items():
-                if hasattr(member, '__discord_ui_model_type__'):
+                if hasattr(member, "__discord_ui_model_type__"):
                     children[name] = member
                 elif isinstance(member, Item) and member._is_v2():
-                    raise ValueError(f'{name} cannot be added to this View')
+                    raise ValueError(f"{name} cannot be added to this View")
 
         if len(children) > 25:
-            raise TypeError('View cannot have more than 25 children')
+            raise TypeError("View cannot have more than 25 children")
 
         cls.__view_children_items__ = children
 
@@ -775,8 +792,8 @@ class View(BaseView):
 
             components.append(
                 {
-                    'type': 1,
-                    'components': children,
+                    "type": 1,
+                    "components": children,
                 }
             )
 
@@ -784,13 +801,13 @@ class View(BaseView):
 
     def add_item(self, item: Item[Any]) -> Self:
         if not isinstance(item, Item):
-            raise TypeError(f'expected Item not {item.__class__.__name__}')
+            raise TypeError(f"expected Item not {item.__class__.__name__}")
 
         if len(self._children) >= 25:
-            raise ValueError('maximum number of children exceeded')
+            raise ValueError("maximum number of children exceeded")
 
         if item._is_v2():
-            raise ValueError('v2 items cannot be added to this view')
+            raise ValueError("v2 items cannot be added to this view")
 
         self.__weights.add_item(item)
         super().add_item(item)
@@ -836,13 +853,15 @@ class LayoutView(BaseView):
     if TYPE_CHECKING:
 
         @classmethod
-        def from_message(cls, message: Message, /, *, timeout: Optional[float] = 180.0) -> LayoutView: ...
+        def from_message(
+            cls, message: Message, /, *, timeout: Optional[float] = 180.0
+        ) -> LayoutView: ...
 
     def __init__(self, *, timeout: Optional[float] = 180.0) -> None:
         super().__init__(timeout=timeout)
 
         if self._total_children > 40:
-            raise ValueError('maximum number of children exceeded (40)')
+            raise ValueError("maximum number of children exceeded (40)")
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -858,7 +877,9 @@ class LayoutView(BaseView):
 
                     member._rendered_row = member._row
                     children[name] = member
-                elif hasattr(member, '__discord_ui_model_type__') and getattr(member, '__discord_ui_parent__', None):
+                elif hasattr(member, "__discord_ui_model_type__") and getattr(
+                    member, "__discord_ui_parent__", None
+                ):
                     callback_children[name] = member
 
         children.update(callback_children)
@@ -869,7 +890,7 @@ class LayoutView(BaseView):
 
     def _add_count(self, value: int) -> None:
         if self._total_children + value > 40:
-            raise ValueError('maximum number of children exceeded (40)')
+            raise ValueError("maximum number of children exceeded (40)")
 
         self._total_children = max(0, self._total_children + value)
 
@@ -882,7 +903,7 @@ class LayoutView(BaseView):
 
     def add_item(self, item: Item[Any]) -> Self:
         if self._total_children >= 40:
-            raise ValueError('maximum number of children exceeded (40)')
+            raise ValueError("maximum number of children exceeded (40)")
         super().add_item(item)
         return self
 
@@ -893,7 +914,9 @@ class LayoutView(BaseView):
         """
         from .text_display import TextDisplay
 
-        return sum(len(item.content) for item in self.walk_children() if isinstance(item, TextDisplay))
+        return sum(
+            len(item.content) for item in self.walk_children() if isinstance(item, TextDisplay)
+        )
 
 
 class ViewStore:
@@ -998,7 +1021,7 @@ class ViewStore:
         view = view_cls.from_message(interaction.message, timeout=None)
 
         base_item = _utils_find(
-            lambda i: i.type.value == component_type and getattr(i, 'custom_id', None) == custom_id,
+            lambda i: i.type.value == component_type and getattr(i, "custom_id", None) == custom_id,
             view.walk_children(),
         )
 
@@ -1009,7 +1032,7 @@ class ViewStore:
         try:
             item = await factory.from_custom_id(interaction, base_item, match)
         except Exception:
-            _log.exception('Ignoring exception in dynamic item creation for %r', factory)
+            _log.exception("Ignoring exception in dynamic item creation for %r", factory)
             return
 
         # Swap the item in the view or parent with our new dynamic item
@@ -1036,20 +1059,26 @@ class ViewStore:
         try:
             await item.callback(interaction)
         except Exception:
-            _log.exception('Ignoring exception in dynamic item callback for %r', item)
+            _log.exception("Ignoring exception in dynamic item callback for %r", item)
 
-    def dispatch_dynamic_items(self, component_type: int, custom_id: str, interaction: Interaction[ClientT]) -> None:
+    def dispatch_dynamic_items(
+        self, component_type: int, custom_id: str, interaction: Interaction[ClientT]
+    ) -> None:
         for pattern, item in self._dynamic_items.items():
             match = pattern.fullmatch(custom_id)
             if match is not None:
                 self.add_task(
                     asyncio.create_task(
-                        self.schedule_dynamic_item_call(component_type, item, interaction, custom_id, match),
-                        name=f'discord-ui-dynamic-item-{item.__name__}-{custom_id}',
+                        self.schedule_dynamic_item_call(
+                            component_type, item, interaction, custom_id, match
+                        ),
+                        name=f"discord-ui-dynamic-item-{item.__name__}-{custom_id}",
                     )
                 )
 
-    def dispatch_view(self, component_type: int, custom_id: str, interaction: Interaction[ClientT]) -> None:
+    def dispatch_view(
+        self, component_type: int, custom_id: str, interaction: Interaction[ClientT]
+    ) -> None:
         self.dispatch_dynamic_items(component_type, custom_id, interaction)
         message_id: Optional[int] = None
         # Realistically, in a component based interaction the Interaction.message will never be None
@@ -1075,7 +1104,7 @@ class ViewStore:
             return
 
         if item.view is None:
-            _log.warning('View interaction referencing unknown view for item %s. Discarding', item)
+            _log.warning("View interaction referencing unknown view for item %s. Discarding", item)
             return
 
         task = item.view._dispatch_item(item, interaction)
@@ -1091,7 +1120,7 @@ class ViewStore:
     ) -> None:
         modal = self._modals.get(custom_id)
         if modal is None:
-            _log.debug('Modal interaction referencing unknown custom_id %s. Discarding', custom_id)
+            _log.debug("Modal interaction referencing unknown custom_id %s. Discarding", custom_id)
             return
 
         self.add_task(modal._dispatch_submit(interaction, components, resolved))

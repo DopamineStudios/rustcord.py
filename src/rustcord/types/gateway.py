@@ -309,7 +309,9 @@ class WebhooksUpdateEvent(TypedDict):
 
 StageInstanceCreateEvent = StageInstanceUpdateEvent = StageInstanceDeleteEvent = StageInstance
 
-GuildScheduledEventCreateEvent = GuildScheduledEventUpdateEvent = GuildScheduledEventDeleteEvent = GuildScheduledEvent
+GuildScheduledEventCreateEvent = GuildScheduledEventUpdateEvent = GuildScheduledEventDeleteEvent = (
+    GuildScheduledEvent
+)
 
 
 class _GuildScheduledEventUsersEvent(TypedDict):

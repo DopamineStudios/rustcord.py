@@ -63,7 +63,9 @@ class _AutoModerationActionTimeout(TypedDict):
     metadata: _AutoModerationActionMetadataTimeout
 
 
-AutoModerationAction = Union[_AutoModerationActionBlockMessage, _AutoModerationActionAlert, _AutoModerationActionTimeout]
+AutoModerationAction = Union[
+    _AutoModerationActionBlockMessage, _AutoModerationActionAlert, _AutoModerationActionTimeout
+]
 
 
 class _AutoModerationTriggerMetadataKeyword(TypedDict):
@@ -115,7 +117,9 @@ class _AutoModerationRuleOther(_BaseAutoModerationRule):
     trigger_type: Literal[2, 3]
 
 
-AutoModerationRule = Union[_AutoModerationRuleKeyword, _AutoModerationRuleKeywordPreset, _AutoModerationRuleOther]
+AutoModerationRule = Union[
+    _AutoModerationRuleKeyword, _AutoModerationRuleKeywordPreset, _AutoModerationRuleOther
+]
 
 
 class AutoModerationActionExecution(TypedDict):

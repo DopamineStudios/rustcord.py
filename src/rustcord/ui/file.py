@@ -38,9 +38,9 @@ if TYPE_CHECKING:
 
     from .view import LayoutView
 
-V = TypeVar('V', bound='LayoutView', covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('File',)
+__all__ = ("File",)
 
 
 class File(Item[V]):
@@ -75,9 +75,9 @@ class File(Item[V]):
     """
 
     __item_repr_attributes__ = (
-        'media',
-        'spoiler',
-        'id',
+        "media",
+        "spoiler",
+        "id",
     )
 
     def __init__(
@@ -135,7 +135,9 @@ class File(Item[V]):
         elif isinstance(value, SendableFile):
             self._underlying.media = UnfurledMediaItem(value.uri)
         else:
-            raise TypeError(f'expected a str or UnfurledMediaItem or File, not {value.__class__.__name__!r}')
+            raise TypeError(
+                f"expected a str or UnfurledMediaItem or File, not {value.__class__.__name__!r}"
+            )
 
     @property
     def url(self) -> str:

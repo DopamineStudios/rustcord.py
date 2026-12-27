@@ -50,10 +50,10 @@ if TYPE_CHECKING:
     from ..components import Container as ContainerComponent
     from .dynamic import DynamicItem
 
-S = TypeVar('S', bound='Container', covariant=True)
-V = TypeVar('V', bound='LayoutView', covariant=True)
+S = TypeVar("S", bound="Container", covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('Container',)
+__all__ = ("Container",)
 
 
 class Container(Item[V]):
@@ -106,12 +106,14 @@ class Container(Item[V]):
         The ID of this component. This must be unique across the view.
     """
 
-    __container_children_items__: ClassVar[Dict[str, Union[ItemCallbackType[Self, Any], Item[Any]]]] = {}
+    __container_children_items__: ClassVar[
+        Dict[str, Union[ItemCallbackType[Self, Any], Item[Any]]]
+    ] = {}
     __discord_ui_container__: ClassVar[bool] = True
     __item_repr_attributes__ = (
-        'accent_colour',
-        'spoiler',
-        'id',
+        "accent_colour",
+        "spoiler",
+        "id",
     )
 
     def __init__(
@@ -132,7 +134,7 @@ class Container(Item[V]):
         self.id = id
 
     def __repr__(self) -> str:
-        return f'<{self.__class__.__name__} children={len(self._children)}>'
+        return f"<{self.__class__.__name__} children={len(self._children)}>"
 
     def _init_children(self) -> List[Item[Any]]:
         children = []
@@ -154,9 +156,9 @@ class Container(Item[V]):
                 # this should not fail because in order for a function to be here it should be from
                 # an action row and must have passed the check in __init_subclass__, but still
                 # guarding it
-                parent = getattr(raw, '__discord_ui_parent__', None)
+                parent = getattr(raw, "__discord_ui_parent__", None)
                 if parent is None:
-                    raise ValueError(f'{raw.__name__} is not a valid item for a Container')
+                    raise ValueError(f"{raw.__name__} is not a valid item for a Container")
                 parents.get(parent, parent)._children.append(item)
                 # we do not append it to the children list because technically these buttons and
                 # selects are not from the container but the action row itself.
@@ -171,7 +173,9 @@ class Container(Item[V]):
             for name, member in base.__dict__.items():
                 if isinstance(member, Item):
                     children[name] = member
-                if hasattr(member, '__discord_ui_model_type__') and getattr(member, '__discord_ui_parent__', None):
+                if hasattr(member, "__discord_ui_model_type__") and getattr(
+                    member, "__discord_ui_parent__", None
+                ):
                     children[name] = copy.copy(member)
 
         cls.__container_children_items__ = children
@@ -214,7 +218,7 @@ class Container(Item[V]):
     @accent_colour.setter
     def accent_colour(self, value: Optional[Union[Colour, int]]) -> None:
         if value is not None and not isinstance(value, (int, Colour)):
-            raise TypeError(f'expected an int, or Colour, not {value.__class__.__name__!r}')
+            raise TypeError(f"expected an int, or Colour, not {value.__class__.__name__!r}")
 
         self._colour = value
 
@@ -250,13 +254,13 @@ class Container(Item[V]):
             colour = self._colour if isinstance(self._colour, int) else self._colour.value
 
         base = {
-            'type': self.type.value,
-            'accent_color': colour,
-            'spoiler': self.spoiler,
-            'components': components,
+            "type": self.type.value,
+            "accent_color": colour,
+            "spoiler": self.spoiler,
+            "components": components,
         }
         if self.id is not None:
-            base['id'] = self.id
+            base["id"] = self.id
         return base
 
     @classmethod
@@ -289,7 +293,9 @@ class Container(Item[V]):
         """:class:`int`: Returns the total length of all text content in this container."""
         from .text_display import TextDisplay
 
-        return sum(len(item.content) for item in self.walk_children() if isinstance(item, TextDisplay))
+        return sum(
+            len(item.content) for item in self.walk_children() if isinstance(item, TextDisplay)
+        )
 
     def add_item(self, item: Item[Any]) -> Self:
         """Adds an item to this container.
@@ -310,7 +316,7 @@ class Container(Item[V]):
             Maximum number of children has been exceeded (40) for the entire view.
         """
         if not isinstance(item, Item):
-            raise TypeError(f'expected Item not {item.__class__.__name__}')
+            raise TypeError(f"expected Item not {item.__class__.__name__}")
 
         if self._view:
             self._view._add_count(item._total_count)

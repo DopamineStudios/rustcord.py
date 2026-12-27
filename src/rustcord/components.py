@@ -84,47 +84,47 @@ if TYPE_CHECKING:
     from .abc import Snowflake
     from .state import ConnectionState
 
-    ActionRowChildComponentType = Union['Button', 'SelectMenu', 'TextInput']
-    SectionComponentType = Union['TextDisplay']
+    ActionRowChildComponentType = Union["Button", "SelectMenu", "TextInput"]
+    SectionComponentType = Union["TextDisplay"]
     MessageComponentType = Union[
         ActionRowChildComponentType,
         SectionComponentType,
-        'ActionRow',
-        'SectionComponent',
-        'ThumbnailComponent',
-        'MediaGalleryComponent',
-        'FileComponent',
-        'SectionComponent',
-        'Component',
+        "ActionRow",
+        "SectionComponent",
+        "ThumbnailComponent",
+        "MediaGalleryComponent",
+        "FileComponent",
+        "SectionComponent",
+        "Component",
     ]
     OptionPayload = Union[SelectOptionPayload, RadioGroupOptionPayload, CheckboxGroupOptionPayload]
 
 
 __all__ = (
-    'Component',
-    'ActionRow',
-    'Button',
-    'SelectMenu',
-    'SelectOption',
-    'TextInput',
-    'SelectDefaultValue',
-    'SectionComponent',
-    'ThumbnailComponent',
-    'UnfurledMediaItem',
-    'MediaGalleryItem',
-    'MediaGalleryComponent',
-    'FileComponent',
-    'SectionComponent',
-    'Container',
-    'TextDisplay',
-    'SeparatorComponent',
-    'LabelComponent',
-    'FileUploadComponent',
-    'RadioGroupComponent',
-    'CheckboxGroupComponent',
-    'CheckboxComponent',
-    'RadioGroupOption',
-    'CheckboxGroupOption',
+    "Component",
+    "ActionRow",
+    "Button",
+    "SelectMenu",
+    "SelectOption",
+    "TextInput",
+    "SelectDefaultValue",
+    "SectionComponent",
+    "ThumbnailComponent",
+    "UnfurledMediaItem",
+    "MediaGalleryItem",
+    "MediaGalleryComponent",
+    "FileComponent",
+    "SectionComponent",
+    "Container",
+    "TextDisplay",
+    "SeparatorComponent",
+    "LabelComponent",
+    "FileUploadComponent",
+    "RadioGroupComponent",
+    "CheckboxGroupComponent",
+    "CheckboxComponent",
+    "RadioGroupOption",
+    "CheckboxGroupOption",
 )
 
 
@@ -157,8 +157,8 @@ class Component:
     __repr_info__: ClassVar[Tuple[str, ...]]
 
     def __repr__(self) -> str:
-        attrs = ' '.join(f'{key}={getattr(self, key)!r}' for key in self.__repr_info__)
-        return f'<{self.__class__.__name__} {attrs}>'
+        attrs = " ".join(f"{key}={getattr(self, key)!r}" for key in self.__repr_info__)
+        return f"<{self.__class__.__name__} {attrs}>"
 
     @property
     def type(self) -> ComponentType:
@@ -193,9 +193,9 @@ class BaseOption:
     .. versionadded:: 2.7
     """
 
-    __slots__: Tuple[str, ...] = ('label', 'value', 'description', 'default')
+    __slots__: Tuple[str, ...] = ("label", "value", "description", "default")
 
-    __repr_info__: ClassVar[Tuple[str, ...]] = ('label', 'value', 'description', 'default')
+    __repr_info__: ClassVar[Tuple[str, ...]] = ("label", "value", "description", "default")
 
     def __init__(
         self,
@@ -211,34 +211,34 @@ class BaseOption:
         self.default: bool = default
 
     def __repr__(self) -> str:
-        attrs = ' '.join(f'{key}={getattr(self, key)!r}' for key in self.__repr_info__)
-        return f'<{self.__class__.__name__} {attrs}>'
+        attrs = " ".join(f"{key}={getattr(self, key)!r}" for key in self.__repr_info__)
+        return f"<{self.__class__.__name__} {attrs}>"
 
     def __str__(self) -> str:
         base = self.label
 
         if self.description:
-            return f'{base}\n{self.description}'
+            return f"{base}\n{self.description}"
         return base
 
     @classmethod
     def from_dict(cls, data: OptionPayload) -> Self:
         return cls(
-            label=data['label'],
-            value=data['value'],
-            description=data.get('description'),
-            default=data.get('default', False),
+            label=data["label"],
+            value=data["value"],
+            description=data.get("description"),
+            default=data.get("default", False),
         )
 
     def to_dict(self) -> OptionPayload:
         payload: OptionPayload = {
-            'label': self.label,
-            'value': self.value,
-            'default': self.default,
+            "label": self.label,
+            "value": self.value,
+            "default": self.default,
         }
 
         if self.description:
-            payload['description'] = self.description
+            payload["description"] = self.description
 
         return payload
 
@@ -265,15 +265,15 @@ class ActionRow(Component):
         .. versionadded:: 2.6
     """
 
-    __slots__: Tuple[str, ...] = ('children', 'id')
+    __slots__: Tuple[str, ...] = ("children", "id")
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: ActionRowPayload, /) -> None:
-        self.id: Optional[int] = data.get('id')
+        self.id: Optional[int] = data.get("id")
         self.children: List[ActionRowChildComponentType] = []
 
-        for component_data in data.get('components', []):
+        for component_data in data.get("components", []):
             component = _component_factory(component_data)
 
             if component is not None:
@@ -286,11 +286,11 @@ class ActionRow(Component):
 
     def to_dict(self) -> ActionRowPayload:
         payload: ActionRowPayload = {
-            'type': self.type.value,
-            'components': [child.to_dict() for child in self.children],
+            "type": self.type.value,
+            "components": [child.to_dict() for child in self.children],
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         return payload
 
 
@@ -332,33 +332,33 @@ class Button(Component):
     """
 
     __slots__: Tuple[str, ...] = (
-        'style',
-        'custom_id',
-        'url',
-        'disabled',
-        'label',
-        'emoji',
-        'sku_id',
-        'id',
+        "style",
+        "custom_id",
+        "url",
+        "disabled",
+        "label",
+        "emoji",
+        "sku_id",
+        "id",
     )
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: ButtonComponentPayload, /) -> None:
-        self.id: Optional[int] = data.get('id')
-        self.style: ButtonStyle = try_enum(ButtonStyle, data['style'])
-        self.custom_id: Optional[str] = data.get('custom_id')
-        self.url: Optional[str] = data.get('url')
-        self.disabled: bool = data.get('disabled', False)
-        self.label: Optional[str] = data.get('label')
+        self.id: Optional[int] = data.get("id")
+        self.style: ButtonStyle = try_enum(ButtonStyle, data["style"])
+        self.custom_id: Optional[str] = data.get("custom_id")
+        self.url: Optional[str] = data.get("url")
+        self.disabled: bool = data.get("disabled", False)
+        self.label: Optional[str] = data.get("label")
         self.emoji: Optional[PartialEmoji]
         try:
-            self.emoji = PartialEmoji.from_dict(data['emoji'])  # pyright: ignore[reportTypedDictNotRequiredAccess]
+            self.emoji = PartialEmoji.from_dict(data["emoji"])  # pyright: ignore[reportTypedDictNotRequiredAccess]
         except KeyError:
             self.emoji = None
 
         try:
-            self.sku_id: Optional[int] = int(data['sku_id'])  # pyright: ignore[reportTypedDictNotRequiredAccess]
+            self.sku_id: Optional[int] = int(data["sku_id"])  # pyright: ignore[reportTypedDictNotRequiredAccess]
         except KeyError:
             self.sku_id = None
 
@@ -369,28 +369,28 @@ class Button(Component):
 
     def to_dict(self) -> ButtonComponentPayload:
         payload: ButtonComponentPayload = {
-            'type': 2,
-            'style': self.style.value,
-            'disabled': self.disabled,
+            "type": 2,
+            "style": self.style.value,
+            "disabled": self.disabled,
         }
 
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
 
         if self.sku_id:
-            payload['sku_id'] = str(self.sku_id)
+            payload["sku_id"] = str(self.sku_id)
 
         if self.label:
-            payload['label'] = self.label
+            payload["label"] = self.label
 
         if self.custom_id:
-            payload['custom_id'] = self.custom_id
+            payload["custom_id"] = self.custom_id
 
         if self.url:
-            payload['url'] = self.url
+            payload["url"] = self.url
 
         if self.emoji:
-            payload['emoji'] = self.emoji.to_dict()
+            payload["emoji"] = self.emoji.to_dict()
 
         return payload
 
@@ -439,55 +439,59 @@ class SelectMenu(Component):
     """
 
     __slots__: Tuple[str, ...] = (
-        'type',
-        'custom_id',
-        'placeholder',
-        'min_values',
-        'max_values',
-        'options',
-        'disabled',
-        'channel_types',
-        'default_values',
-        'required',
-        'id',
+        "type",
+        "custom_id",
+        "placeholder",
+        "min_values",
+        "max_values",
+        "options",
+        "disabled",
+        "channel_types",
+        "default_values",
+        "required",
+        "id",
     )
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: SelectMenuPayload, /) -> None:
-        self.type: ComponentType = try_enum(ComponentType, data['type'])
-        self.custom_id: str = data['custom_id']
-        self.placeholder: Optional[str] = data.get('placeholder')
-        self.min_values: int = data.get('min_values', 1)
-        self.max_values: int = data.get('max_values', 1)
-        self.required: bool = data.get('required', False)
-        self.options: List[SelectOption] = [SelectOption.from_dict(option) for option in data.get('options', [])]
-        self.disabled: bool = data.get('disabled', False)
-        self.channel_types: List[ChannelType] = [try_enum(ChannelType, t) for t in data.get('channel_types', [])]
-        self.default_values: List[SelectDefaultValue] = [
-            SelectDefaultValue.from_dict(d) for d in data.get('default_values', [])
+        self.type: ComponentType = try_enum(ComponentType, data["type"])
+        self.custom_id: str = data["custom_id"]
+        self.placeholder: Optional[str] = data.get("placeholder")
+        self.min_values: int = data.get("min_values", 1)
+        self.max_values: int = data.get("max_values", 1)
+        self.required: bool = data.get("required", False)
+        self.options: List[SelectOption] = [
+            SelectOption.from_dict(option) for option in data.get("options", [])
         ]
-        self.id: Optional[int] = data.get('id')
+        self.disabled: bool = data.get("disabled", False)
+        self.channel_types: List[ChannelType] = [
+            try_enum(ChannelType, t) for t in data.get("channel_types", [])
+        ]
+        self.default_values: List[SelectDefaultValue] = [
+            SelectDefaultValue.from_dict(d) for d in data.get("default_values", [])
+        ]
+        self.id: Optional[int] = data.get("id")
 
     def to_dict(self) -> SelectMenuPayload:
         payload: SelectMenuPayload = {
-            'type': self.type.value,  # type: ignore # we know this is a select menu.
-            'custom_id': self.custom_id,
-            'min_values': self.min_values,
-            'max_values': self.max_values,
-            'disabled': self.disabled,
-            'required': self.required,
+            "type": self.type.value,  # type: ignore # we know this is a select menu.
+            "custom_id": self.custom_id,
+            "min_values": self.min_values,
+            "max_values": self.max_values,
+            "disabled": self.disabled,
+            "required": self.required,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         if self.placeholder:
-            payload['placeholder'] = self.placeholder
+            payload["placeholder"] = self.placeholder
         if self.options:
-            payload['options'] = [op.to_dict() for op in self.options]
+            payload["options"] = [op.to_dict() for op in self.options]
         if self.channel_types:
-            payload['channel_types'] = [t.value for t in self.channel_types]
+            payload["channel_types"] = [t.value for t in self.channel_types]
         if self.default_values:
-            payload['default_values'] = [v.to_dict() for v in self.default_values]
+            payload["default_values"] = [v.to_dict() for v in self.default_values]
 
         return payload
 
@@ -530,8 +534,8 @@ class SelectOption(BaseOption):
         Whether this option is selected by default.
     """
 
-    __slots__: Tuple[str, ...] = BaseOption.__slots__ + ('_emoji',)
-    __repr_info__ = BaseOption.__repr_info__ + ('emoji',)
+    __slots__: Tuple[str, ...] = BaseOption.__slots__ + ("_emoji",)
+    __repr_info__ = BaseOption.__repr_info__ + ("emoji",)
 
     def __init__(
         self,
@@ -548,12 +552,12 @@ class SelectOption(BaseOption):
 
     def __str__(self) -> str:
         if self.emoji:
-            base = f'{self.emoji} {self.label}'
+            base = f"{self.emoji} {self.label}"
         else:
             base = self.label
 
         if self.description:
-            return f'{base}\n{self.description}'
+            return f"{base}\n{self.description}"
         return base
 
     @property
@@ -569,22 +573,24 @@ class SelectOption(BaseOption):
             elif isinstance(value, _EmojiTag):
                 self._emoji = value._to_partial()
             else:
-                raise TypeError(f'expected str, Emoji, or PartialEmoji, received {value.__class__.__name__} instead')
+                raise TypeError(
+                    f"expected str, Emoji, or PartialEmoji, received {value.__class__.__name__} instead"
+                )
         else:
             self._emoji = None
 
     @classmethod
     def from_dict(cls, data: SelectOptionPayload) -> Self:
         try:
-            emoji = PartialEmoji.from_dict(data['emoji'])  # pyright: ignore[reportTypedDictNotRequiredAccess]
+            emoji = PartialEmoji.from_dict(data["emoji"])  # pyright: ignore[reportTypedDictNotRequiredAccess]
         except KeyError:
             emoji = None
 
         return cls(
-            label=data['label'],
-            value=data['value'],
-            description=data.get('description'),
-            default=data.get('default', False),
+            label=data["label"],
+            value=data["value"],
+            description=data.get("description"),
+            default=data.get("default", False),
             emoji=emoji,
         )
 
@@ -592,7 +598,7 @@ class SelectOption(BaseOption):
         payload: SelectOptionPayload = super().to_dict()  # type: ignore
 
         if self.emoji:
-            payload['emoji'] = self.emoji.to_dict()
+            payload["emoji"] = self.emoji.to_dict()
 
         return payload
 
@@ -631,29 +637,29 @@ class TextInput(Component):
     """
 
     __slots__: Tuple[str, ...] = (
-        'style',
-        'label',
-        'custom_id',
-        'placeholder',
-        'value',
-        'required',
-        'min_length',
-        'max_length',
-        'id',
+        "style",
+        "label",
+        "custom_id",
+        "placeholder",
+        "value",
+        "required",
+        "min_length",
+        "max_length",
+        "id",
     )
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: TextInputPayload, /) -> None:
-        self.style: TextStyle = try_enum(TextStyle, data['style'])
-        self.label: Optional[str] = data.get('label')
-        self.custom_id: str = data['custom_id']
-        self.placeholder: Optional[str] = data.get('placeholder')
-        self.value: Optional[str] = data.get('value')
-        self.required: bool = data.get('required', True)
-        self.min_length: Optional[int] = data.get('min_length')
-        self.max_length: Optional[int] = data.get('max_length')
-        self.id: Optional[int] = data.get('id')
+        self.style: TextStyle = try_enum(TextStyle, data["style"])
+        self.label: Optional[str] = data.get("label")
+        self.custom_id: str = data["custom_id"]
+        self.placeholder: Optional[str] = data.get("placeholder")
+        self.value: Optional[str] = data.get("value")
+        self.required: bool = data.get("required", True)
+        self.min_length: Optional[int] = data.get("min_length")
+        self.max_length: Optional[int] = data.get("max_length")
+        self.id: Optional[int] = data.get("id")
 
     @property
     def type(self) -> Literal[ComponentType.text_input]:
@@ -662,27 +668,27 @@ class TextInput(Component):
 
     def to_dict(self) -> TextInputPayload:
         payload: TextInputPayload = {
-            'type': self.type.value,
-            'style': self.style.value,
-            'label': self.label,
-            'custom_id': self.custom_id,
-            'required': self.required,
+            "type": self.type.value,
+            "style": self.style.value,
+            "label": self.label,
+            "custom_id": self.custom_id,
+            "required": self.required,
         }
 
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
 
         if self.placeholder:
-            payload['placeholder'] = self.placeholder
+            payload["placeholder"] = self.placeholder
 
         if self.value:
-            payload['value'] = self.value
+            payload["value"] = self.value
 
         if self.min_length:
-            payload['min_length'] = self.min_length
+            payload["min_length"] = self.min_length
 
         if self.max_length:
-            payload['max_length'] = self.max_length
+            payload["max_length"] = self.max_length
 
         return payload
 
@@ -727,24 +733,26 @@ class SelectDefaultValue:
     @type.setter
     def type(self, value: SelectDefaultValueType) -> None:
         if not isinstance(value, SelectDefaultValueType):
-            raise TypeError(f'expected SelectDefaultValueType, received {value.__class__.__name__} instead')
+            raise TypeError(
+                f"expected SelectDefaultValueType, received {value.__class__.__name__} instead"
+            )
 
         self._type = value
 
     def __repr__(self) -> str:
-        return f'<SelectDefaultValue id={self.id!r} type={self.type!r}>'
+        return f"<SelectDefaultValue id={self.id!r} type={self.type!r}>"
 
     @classmethod
     def from_dict(cls, data: SelectDefaultValuesPayload) -> SelectDefaultValue:
         return cls(
-            id=data['id'],
-            type=try_enum(SelectDefaultValueType, data['type']),
+            id=data["id"],
+            type=try_enum(SelectDefaultValueType, data["type"]),
         )
 
     def to_dict(self) -> SelectDefaultValuesPayload:
         return {
-            'id': self.id,
-            'type': self._type.value,
+            "id": self.id,
+            "type": self._type.value,
         }
 
     @classmethod
@@ -828,19 +836,19 @@ class SectionComponent(Component):
     """
 
     __slots__ = (
-        'children',
-        'accessory',
-        'id',
+        "children",
+        "accessory",
+        "id",
     )
 
     __repr_info__ = __slots__
 
     def __init__(self, data: SectionComponentPayload, state: Optional[ConnectionState]) -> None:
         self.children: List[SectionComponentType] = []
-        self.accessory: Component = _component_factory(data['accessory'], state)  # type: ignore
-        self.id: Optional[int] = data.get('id')
+        self.accessory: Component = _component_factory(data["accessory"], state)  # type: ignore
+        self.id: Optional[int] = data.get("id")
 
-        for component_data in data['components']:
+        for component_data in data["components"]:
             component = _component_factory(component_data, state)
             if component is not None:
                 self.children.append(component)  # type: ignore # should be the correct type here
@@ -851,13 +859,13 @@ class SectionComponent(Component):
 
     def to_dict(self) -> SectionComponentPayload:
         payload: SectionComponentPayload = {
-            'type': self.type.value,
-            'components': [c.to_dict() for c in self.children],
-            'accessory': self.accessory.to_dict(),
+            "type": self.type.value,
+            "components": [c.to_dict() for c in self.children],
+            "accessory": self.accessory.to_dict(),
         }
 
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
 
         return payload
 
@@ -887,10 +895,10 @@ class ThumbnailComponent(Component):
     """
 
     __slots__ = (
-        'media',
-        'spoiler',
-        'description',
-        'id',
+        "media",
+        "spoiler",
+        "description",
+        "id",
     )
 
     __repr_info__ = __slots__
@@ -900,10 +908,10 @@ class ThumbnailComponent(Component):
         data: ThumbnailComponentPayload,
         state: Optional[ConnectionState],
     ) -> None:
-        self.media: UnfurledMediaItem = UnfurledMediaItem._from_data(data['media'], state)
-        self.description: Optional[str] = data.get('description')
-        self.spoiler: bool = data.get('spoiler', False)
-        self.id: Optional[int] = data.get('id')
+        self.media: UnfurledMediaItem = UnfurledMediaItem._from_data(data["media"], state)
+        self.description: Optional[str] = data.get("description")
+        self.spoiler: bool = data.get("spoiler", False)
+        self.id: Optional[int] = data.get("id")
 
     @property
     def type(self) -> Literal[ComponentType.thumbnail]:
@@ -911,14 +919,14 @@ class ThumbnailComponent(Component):
 
     def to_dict(self) -> ThumbnailComponentPayload:
         payload = {
-            'media': self.media.to_dict(),
-            'description': self.description,
-            'spoiler': self.spoiler,
-            'type': self.type.value,
+            "media": self.media.to_dict(),
+            "description": self.description,
+            "spoiler": self.spoiler,
+            "type": self.type.value,
         }
 
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
 
         return payload  # type: ignore
 
@@ -943,13 +951,13 @@ class TextDisplay(Component):
         The ID of this component.
     """
 
-    __slots__ = ('content', 'id')
+    __slots__ = ("content", "id")
 
     __repr_info__ = __slots__
 
     def __init__(self, data: TextComponentPayload) -> None:
-        self.content: str = data['content']
-        self.id: Optional[int] = data.get('id')
+        self.content: str = data["content"]
+        self.id: Optional[int] = data.get("id")
 
     @property
     def type(self) -> Literal[ComponentType.text_display]:
@@ -957,11 +965,11 @@ class TextDisplay(Component):
 
     def to_dict(self) -> TextComponentPayload:
         payload: TextComponentPayload = {
-            'type': self.type.value,
-            'content': self.content,
+            "type": self.type.value,
+            "content": self.content,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         return payload
 
 
@@ -1001,16 +1009,16 @@ class UnfurledMediaItem(AssetMixin):
     """
 
     __slots__ = (
-        'url',
-        'proxy_url',
-        'height',
-        'width',
-        'content_type',
-        '_flags',
-        'placeholder',
-        'loading_state',
-        'attachment_id',
-        '_state',
+        "url",
+        "proxy_url",
+        "height",
+        "width",
+        "content_type",
+        "_flags",
+        "placeholder",
+        "loading_state",
+        "attachment_id",
+        "_state",
     )
 
     def __init__(self, url: str) -> None:
@@ -1033,30 +1041,30 @@ class UnfurledMediaItem(AssetMixin):
 
     @classmethod
     def _from_data(cls, data: UnfurledMediaItemPayload, state: Optional[ConnectionState]):
-        self = cls(data['url'])
+        self = cls(data["url"])
         self._update(data, state)
         return self
 
     def _update(self, data: UnfurledMediaItemPayload, state: Optional[ConnectionState]) -> None:
-        self.proxy_url = data.get('proxy_url')
-        self.height = data.get('height')
-        self.width = data.get('width')
-        self.content_type = data.get('content_type')
-        self._flags = data.get('flags', 0)
-        self.placeholder = data.get('placeholder')
+        self.proxy_url = data.get("proxy_url")
+        self.height = data.get("height")
+        self.width = data.get("width")
+        self.content_type = data.get("content_type")
+        self._flags = data.get("flags", 0)
+        self.placeholder = data.get("placeholder")
 
-        loading_state = data.get('loading_state')
+        loading_state = data.get("loading_state")
         if loading_state is not None:
             self.loading_state = try_enum(MediaItemLoadingState, loading_state)
-        self.attachment_id = _get_as_snowflake(data, 'attachment_id')
+        self.attachment_id = _get_as_snowflake(data, "attachment_id")
         self._state = state
 
     def __repr__(self) -> str:
-        return f'<UnfurledMediaItem url={self.url}>'
+        return f"<UnfurledMediaItem url={self.url}>"
 
     def to_dict(self):
         return {
-            'url': self.url,
+            "url": self.url,
         }
 
 
@@ -1079,10 +1087,10 @@ class MediaGalleryItem:
     """
 
     __slots__ = (
-        '_media',
-        'description',
-        'spoiler',
-        '_state',
+        "_media",
+        "description",
+        "spoiler",
+        "_state",
     )
 
     def __init__(
@@ -1105,7 +1113,7 @@ class MediaGalleryItem:
         self._state: Optional[ConnectionState] = None
 
     def __repr__(self) -> str:
-        return f'<MediaGalleryItem media={self.media!r}>'
+        return f"<MediaGalleryItem media={self.media!r}>"
 
     @property
     def media(self) -> UnfurledMediaItem:
@@ -1121,15 +1129,17 @@ class MediaGalleryItem:
         elif isinstance(value, File):
             self._media = UnfurledMediaItem(value.uri)
         else:
-            raise TypeError(f'Expected a str or UnfurledMediaItem, not {value.__class__.__name__}')
+            raise TypeError(f"Expected a str or UnfurledMediaItem, not {value.__class__.__name__}")
 
     @classmethod
-    def _from_data(cls, data: MediaGalleryItemPayload, state: Optional[ConnectionState]) -> MediaGalleryItem:
-        media = data['media']
+    def _from_data(
+        cls, data: MediaGalleryItemPayload, state: Optional[ConnectionState]
+    ) -> MediaGalleryItem:
+        media = data["media"]
         self = cls(
             media=UnfurledMediaItem._from_data(media, state),
-            description=data.get('description'),
-            spoiler=data.get('spoiler', False),
+            description=data.get("description"),
+            spoiler=data.get("spoiler", False),
         )
         self._state = state
         return self
@@ -1144,12 +1154,12 @@ class MediaGalleryItem:
 
     def to_dict(self) -> MediaGalleryItemPayload:
         payload: MediaGalleryItemPayload = {
-            'media': self.media.to_dict(),  # type: ignore
-            'spoiler': self.spoiler,
+            "media": self.media.to_dict(),  # type: ignore
+            "spoiler": self.spoiler,
         }
 
         if self.description:
-            payload['description'] = self.description
+            payload["description"] = self.description
 
         return payload
 
@@ -1174,13 +1184,15 @@ class MediaGalleryComponent(Component):
         The ID of this component.
     """
 
-    __slots__ = ('items', 'id')
+    __slots__ = ("items", "id")
 
     __repr_info__ = __slots__
 
-    def __init__(self, data: MediaGalleryComponentPayload, state: Optional[ConnectionState]) -> None:
-        self.items: List[MediaGalleryItem] = MediaGalleryItem._from_gallery(data['items'], state)
-        self.id: Optional[int] = data.get('id')
+    def __init__(
+        self, data: MediaGalleryComponentPayload, state: Optional[ConnectionState]
+    ) -> None:
+        self.items: List[MediaGalleryItem] = MediaGalleryItem._from_gallery(data["items"], state)
+        self.id: Optional[int] = data.get("id")
 
     @property
     def type(self) -> Literal[ComponentType.media_gallery]:
@@ -1188,11 +1200,11 @@ class MediaGalleryComponent(Component):
 
     def to_dict(self) -> MediaGalleryComponentPayload:
         payload: MediaGalleryComponentPayload = {
-            'type': self.type.value,
-            'items': [item.to_dict() for item in self.items],
+            "type": self.type.value,
+            "items": [item.to_dict() for item in self.items],
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         return payload
 
 
@@ -1223,21 +1235,21 @@ class FileComponent(Component):
     """
 
     __slots__ = (
-        'media',
-        'spoiler',
-        'id',
-        'name',
-        'size',
+        "media",
+        "spoiler",
+        "id",
+        "name",
+        "size",
     )
 
     __repr_info__ = __slots__
 
     def __init__(self, data: FileComponentPayload, state: Optional[ConnectionState]) -> None:
-        self.media: UnfurledMediaItem = UnfurledMediaItem._from_data(data['file'], state)
-        self.spoiler: bool = data.get('spoiler', False)
-        self.id: Optional[int] = data.get('id')
-        self.name: Optional[str] = data.get('name')
-        self.size: Optional[int] = data.get('size')
+        self.media: UnfurledMediaItem = UnfurledMediaItem._from_data(data["file"], state)
+        self.spoiler: bool = data.get("spoiler", False)
+        self.id: Optional[int] = data.get("id")
+        self.name: Optional[str] = data.get("name")
+        self.size: Optional[int] = data.get("size")
 
     @property
     def type(self) -> Literal[ComponentType.file]:
@@ -1245,12 +1257,12 @@ class FileComponent(Component):
 
     def to_dict(self) -> FileComponentPayload:
         payload: FileComponentPayload = {
-            'type': self.type.value,
-            'file': self.media.to_dict(),  # type: ignore
-            'spoiler': self.spoiler,
+            "type": self.type.value,
+            "file": self.media.to_dict(),  # type: ignore
+            "spoiler": self.spoiler,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         return payload
 
 
@@ -1277,9 +1289,9 @@ class SeparatorComponent(Component):
     """
 
     __slots__ = (
-        'spacing',
-        'visible',
-        'id',
+        "spacing",
+        "visible",
+        "id",
     )
 
     __repr_info__ = __slots__
@@ -1288,9 +1300,9 @@ class SeparatorComponent(Component):
         self,
         data: SeparatorComponentPayload,
     ) -> None:
-        self.spacing: SeparatorSpacing = try_enum(SeparatorSpacing, data.get('spacing', 1))
-        self.visible: bool = data.get('divider', True)
-        self.id: Optional[int] = data.get('id')
+        self.spacing: SeparatorSpacing = try_enum(SeparatorSpacing, data.get("spacing", 1))
+        self.visible: bool = data.get("divider", True)
+        self.id: Optional[int] = data.get("id")
 
     @property
     def type(self) -> Literal[ComponentType.separator]:
@@ -1298,12 +1310,12 @@ class SeparatorComponent(Component):
 
     def to_dict(self) -> SeparatorComponentPayload:
         payload: SeparatorComponentPayload = {
-            'type': self.type.value,
-            'divider': self.visible,
-            'spacing': self.spacing.value,
+            "type": self.type.value,
+            "divider": self.visible,
+            "spacing": self.spacing.value,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         return payload
 
 
@@ -1330,32 +1342,32 @@ class Container(Component):
     """
 
     __slots__ = (
-        'children',
-        'id',
-        'spoiler',
-        '_colour',
+        "children",
+        "id",
+        "spoiler",
+        "_colour",
     )
 
     __repr_info__ = (
-        'children',
-        'id',
-        'spoiler',
-        'accent_colour',
+        "children",
+        "id",
+        "spoiler",
+        "accent_colour",
     )
 
     def __init__(self, data: ContainerComponentPayload, state: Optional[ConnectionState]) -> None:
         self.children: List[Component] = []
-        self.id: Optional[int] = data.get('id')
+        self.id: Optional[int] = data.get("id")
 
-        for child in data['components']:
+        for child in data["components"]:
             comp = _component_factory(child, state)
 
             if comp:
                 self.children.append(comp)
 
-        self.spoiler: bool = data.get('spoiler', False)
+        self.spoiler: bool = data.get("spoiler", False)
 
-        colour = data.get('accent_color')
+        colour = data.get("accent_color")
         self._colour: Optional[Colour] = None
         if colour is not None:
             self._colour = Colour(colour)
@@ -1373,14 +1385,14 @@ class Container(Component):
 
     def to_dict(self) -> ContainerComponentPayload:
         payload: ContainerComponentPayload = {
-            'type': self.type.value,
-            'spoiler': self.spoiler,
-            'components': [c.to_dict() for c in self.children],  # pyright: ignore[reportAssignmentType]
+            "type": self.type.value,
+            "spoiler": self.spoiler,
+            "components": [c.to_dict() for c in self.children],  # pyright: ignore[reportAssignmentType]
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         if self._colour is not None:
-            payload['accent_color'] = self._colour.value
+            payload["accent_color"] = self._colour.value
         return payload
 
 
@@ -1409,19 +1421,19 @@ class LabelComponent(Component):
     """
 
     __slots__ = (
-        'label',
-        'description',
-        'component',
-        'id',
+        "label",
+        "description",
+        "component",
+        "id",
     )
 
-    __repr_info__ = ('label', 'description', 'component')
+    __repr_info__ = ("label", "description", "component")
 
     def __init__(self, data: LabelComponentPayload, state: Optional[ConnectionState]) -> None:
-        self.component: Component = _component_factory(data['component'], state)  # type: ignore
-        self.label: str = data['label']
-        self.id: Optional[int] = data.get('id')
-        self.description: Optional[str] = data.get('description')
+        self.component: Component = _component_factory(data["component"], state)  # type: ignore
+        self.label: str = data["label"]
+        self.id: Optional[int] = data.get("id")
+        self.description: Optional[str] = data.get("description")
 
     @property
     def type(self) -> Literal[ComponentType.label]:
@@ -1429,14 +1441,14 @@ class LabelComponent(Component):
 
     def to_dict(self) -> LabelComponentPayload:
         payload: LabelComponentPayload = {
-            'type': self.type.value,
-            'label': self.label,
-            'component': self.component.to_dict(),  # type: ignore
+            "type": self.type.value,
+            "label": self.label,
+            "component": self.component.to_dict(),  # type: ignore
         }
         if self.description:
-            payload['description'] = self.description
+            payload["description"] = self.description
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         return payload
 
 
@@ -1470,21 +1482,21 @@ class FileUploadComponent(Component):
     """
 
     __slots__: Tuple[str, ...] = (
-        'custom_id',
-        'min_values',
-        'max_values',
-        'required',
-        'id',
+        "custom_id",
+        "min_values",
+        "max_values",
+        "required",
+        "id",
     )
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: FileUploadComponentPayload, /) -> None:
-        self.custom_id: str = data['custom_id']
-        self.min_values: int = data.get('min_values', 1)
-        self.max_values: int = data.get('max_values', 1)
-        self.required: bool = data.get('required', True)
-        self.id: Optional[int] = data.get('id')
+        self.custom_id: str = data["custom_id"]
+        self.min_values: int = data.get("min_values", 1)
+        self.max_values: int = data.get("max_values", 1)
+        self.required: bool = data.get("required", True)
+        self.id: Optional[int] = data.get("id")
 
     @property
     def type(self) -> Literal[ComponentType.file_upload]:
@@ -1493,14 +1505,14 @@ class FileUploadComponent(Component):
 
     def to_dict(self) -> FileUploadComponentPayload:
         payload: FileUploadComponentPayload = {
-            'type': self.type.value,
-            'custom_id': self.custom_id,
-            'min_values': self.min_values,
-            'max_values': self.max_values,
-            'required': self.required,
+            "type": self.type.value,
+            "custom_id": self.custom_id,
+            "min_values": self.min_values,
+            "max_values": self.max_values,
+            "required": self.required,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
 
         return payload
 
@@ -1530,15 +1542,17 @@ class RadioGroupComponent(Component):
         A list of options that can be selected in this group.
     """
 
-    __slots__: Tuple[str, ...] = ('custom_id', 'required', 'id', 'options')
+    __slots__: Tuple[str, ...] = ("custom_id", "required", "id", "options")
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: RadioGroupComponentPayload, /) -> None:
-        self.custom_id: str = data['custom_id']
-        self.required: bool = data.get('required', True)
-        self.id: Optional[int] = data.get('id')
-        self.options: List[RadioGroupOption] = [RadioGroupOption.from_dict(option) for option in data.get('options', [])]
+        self.custom_id: str = data["custom_id"]
+        self.required: bool = data.get("required", True)
+        self.id: Optional[int] = data.get("id")
+        self.options: List[RadioGroupOption] = [
+            RadioGroupOption.from_dict(option) for option in data.get("options", [])
+        ]
 
     @property
     def type(self) -> Literal[ComponentType.radio_group]:
@@ -1547,14 +1561,14 @@ class RadioGroupComponent(Component):
 
     def to_dict(self) -> RadioGroupComponentPayload:
         payload: RadioGroupComponentPayload = {
-            'type': self.type.value,
-            'custom_id': self.custom_id,
-            'required': self.required,
+            "type": self.type.value,
+            "custom_id": self.custom_id,
+            "required": self.required,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         if self.options:
-            payload['options'] = [option.to_dict() for option in self.options]
+            payload["options"] = [option.to_dict() for option in self.options]
 
         return payload
 
@@ -1627,18 +1641,25 @@ class CheckboxGroupComponent(Component):
         A list of options that can be selected in this group.
     """
 
-    __slots__: Tuple[str, ...] = ('custom_id', 'required', 'id', 'min_values', 'max_values', 'options')
+    __slots__: Tuple[str, ...] = (
+        "custom_id",
+        "required",
+        "id",
+        "min_values",
+        "max_values",
+        "options",
+    )
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: CheckboxGroupComponentPayload, /) -> None:
-        self.custom_id: str = data['custom_id']
-        self.required: bool = data.get('required', True)
-        self.id: Optional[int] = data.get('id')
-        self.min_values: int = data.get('min_values', 0)
-        self.max_values: int = data.get('max_values', 1)
+        self.custom_id: str = data["custom_id"]
+        self.required: bool = data.get("required", True)
+        self.id: Optional[int] = data.get("id")
+        self.min_values: int = data.get("min_values", 0)
+        self.max_values: int = data.get("max_values", 1)
         self.options: List[CheckboxGroupOption] = [
-            CheckboxGroupOption.from_dict(option) for option in data.get('options', [])
+            CheckboxGroupOption.from_dict(option) for option in data.get("options", [])
         ]
 
     @property
@@ -1648,16 +1669,16 @@ class CheckboxGroupComponent(Component):
 
     def to_dict(self) -> CheckboxGroupComponentPayload:
         payload: CheckboxGroupComponentPayload = {
-            'type': self.type.value,
-            'custom_id': self.custom_id,
-            'min_values': self.min_values,
-            'max_values': self.max_values,
-            'required': self.required,
+            "type": self.type.value,
+            "custom_id": self.custom_id,
+            "min_values": self.min_values,
+            "max_values": self.max_values,
+            "required": self.required,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         if self.options:
-            payload['options'] = [option.to_dict() for option in self.options]
+            payload["options"] = [option.to_dict() for option in self.options]
 
         return payload
 
@@ -1721,14 +1742,14 @@ class CheckboxComponent(Component):
         Whether this checkbox is selected by default.
     """
 
-    __slots__: Tuple[str, ...] = ('custom_id', 'default', 'id')
+    __slots__: Tuple[str, ...] = ("custom_id", "default", "id")
 
     __repr_info__: ClassVar[Tuple[str, ...]] = __slots__
 
     def __init__(self, data: CheckboxComponentPayload, /) -> None:
-        self.custom_id: str = data['custom_id']
-        self.id: Optional[int] = data.get('id')
-        self.default: bool = data.get('default', False)
+        self.custom_id: str = data["custom_id"]
+        self.id: Optional[int] = data.get("id")
+        self.default: bool = data.get("default", False)
 
     @property
     def type(self) -> Literal[ComponentType.checkbox]:
@@ -1737,46 +1758,48 @@ class CheckboxComponent(Component):
 
     def to_dict(self) -> CheckboxComponentPayload:
         payload: CheckboxComponentPayload = {
-            'type': self.type.value,
-            'custom_id': self.custom_id,
-            'default': self.default,
+            "type": self.type.value,
+            "custom_id": self.custom_id,
+            "default": self.default,
         }
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
 
         return payload
 
 
-def _component_factory(data: ComponentPayload, state: Optional[ConnectionState] = None) -> Optional[Component]:
-    if data['type'] == 1:
+def _component_factory(
+    data: ComponentPayload, state: Optional[ConnectionState] = None
+) -> Optional[Component]:
+    if data["type"] == 1:
         return ActionRow(data)
-    elif data['type'] == 2:
+    elif data["type"] == 2:
         return Button(data)
-    elif data['type'] == 4:
+    elif data["type"] == 4:
         return TextInput(data)
-    elif data['type'] in (3, 5, 6, 7, 8):
+    elif data["type"] in (3, 5, 6, 7, 8):
         return SelectMenu(data)  # type: ignore
-    elif data['type'] == 9:
+    elif data["type"] == 9:
         return SectionComponent(data, state)
-    elif data['type'] == 10:
+    elif data["type"] == 10:
         return TextDisplay(data)
-    elif data['type'] == 11:
+    elif data["type"] == 11:
         return ThumbnailComponent(data, state)
-    elif data['type'] == 12:
+    elif data["type"] == 12:
         return MediaGalleryComponent(data, state)
-    elif data['type'] == 13:
+    elif data["type"] == 13:
         return FileComponent(data, state)
-    elif data['type'] == 14:
+    elif data["type"] == 14:
         return SeparatorComponent(data)
-    elif data['type'] == 17:
+    elif data["type"] == 17:
         return Container(data, state)
-    elif data['type'] == 18:
+    elif data["type"] == 18:
         return LabelComponent(data, state)
-    elif data['type'] == 19:
+    elif data["type"] == 19:
         return FileUploadComponent(data)
-    elif data['type'] == 21:
+    elif data["type"] == 21:
         return RadioGroupComponent(data)
-    elif data['type'] == 22:
+    elif data["type"] == 22:
         return CheckboxGroupComponent(data)
-    elif data['type'] == 23:
+    elif data["type"] == 23:
         return CheckboxComponent(data)

@@ -44,7 +44,7 @@ __all__ = (
 )
 # fmt: on
 
-V = TypeVar('V', bound='BaseView', covariant=True)
+V = TypeVar("V", bound="BaseView", covariant=True)
 
 
 class Label(Item[V]):
@@ -80,9 +80,9 @@ class Label(Item[V]):
     """
 
     __item_repr_attributes__: Tuple[str, ...] = (
-        'text',
-        'description',
-        'component',
+        "text",
+        "description",
+        "component",
     )
 
     def __init__(
@@ -111,14 +111,14 @@ class Label(Item[V]):
 
     def to_component_dict(self) -> LabelComponentPayload:
         payload: LabelComponentPayload = {
-            'type': ComponentType.label.value,
-            'label': self.text,
-            'component': self.component.to_component_dict(),  # type: ignore
+            "type": ComponentType.label.value,
+            "label": self.text,
+            "component": self.component.to_component_dict(),  # type: ignore
         }
         if self.description:
-            payload['description'] = self.description
+            payload["description"] = self.description
         if self.id is not None:
-            payload['id'] = self.id
+            payload["id"] = self.id
         return payload
 
     @classmethod

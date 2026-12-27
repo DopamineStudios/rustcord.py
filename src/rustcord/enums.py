@@ -26,86 +26,106 @@ from __future__ import annotations
 
 import types
 from collections import namedtuple
-from typing import Any, ClassVar, Dict, List, Optional, TYPE_CHECKING, Tuple, Type, TypeVar, Iterator, Mapping
+from typing import (
+    Any,
+    ClassVar,
+    Dict,
+    List,
+    Optional,
+    TYPE_CHECKING,
+    Tuple,
+    Type,
+    TypeVar,
+    Iterator,
+    Mapping,
+)
 
 __all__ = (
-    'Enum',
-    'ChannelType',
-    'MessageType',
-    'SpeakingState',
-    'VerificationLevel',
-    'ContentFilter',
-    'Status',
-    'DefaultAvatar',
-    'AuditLogAction',
-    'AuditLogActionCategory',
-    'UserFlags',
-    'ActivityType',
-    'NotificationLevel',
-    'TeamMembershipState',
-    'TeamMemberRole',
-    'WebhookType',
-    'ExpireBehaviour',
-    'ExpireBehavior',
-    'StickerType',
-    'StickerFormatType',
-    'InviteTarget',
-    'VideoQualityMode',
-    'ComponentType',
-    'ButtonStyle',
-    'TextStyle',
-    'PrivacyLevel',
-    'InteractionType',
-    'InteractionResponseType',
-    'NSFWLevel',
-    'MFALevel',
-    'Locale',
-    'EntityType',
-    'EventStatus',
-    'AppCommandType',
-    'AppCommandOptionType',
-    'AppCommandPermissionType',
-    'AutoModRuleTriggerType',
-    'AutoModRuleEventType',
-    'AutoModRuleActionType',
-    'ForumLayoutType',
-    'ForumOrderType',
-    'SelectDefaultValueType',
-    'SKUType',
-    'EntitlementType',
-    'EntitlementOwnerType',
-    'PollLayoutType',
-    'InviteType',
-    'ReactionType',
-    'VoiceChannelEffectAnimationType',
-    'SubscriptionStatus',
-    'MessageReferenceType',
-    'StatusDisplayType',
-    'OnboardingPromptType',
-    'OnboardingMode',
-    'SeparatorSpacing',
-    'MediaItemLoadingState',
-    'CollectibleType',
-    'NameplatePalette',
+    "Enum",
+    "ChannelType",
+    "MessageType",
+    "SpeakingState",
+    "VerificationLevel",
+    "ContentFilter",
+    "Status",
+    "DefaultAvatar",
+    "AuditLogAction",
+    "AuditLogActionCategory",
+    "UserFlags",
+    "ActivityType",
+    "NotificationLevel",
+    "TeamMembershipState",
+    "TeamMemberRole",
+    "WebhookType",
+    "ExpireBehaviour",
+    "ExpireBehavior",
+    "StickerType",
+    "StickerFormatType",
+    "InviteTarget",
+    "VideoQualityMode",
+    "ComponentType",
+    "ButtonStyle",
+    "TextStyle",
+    "PrivacyLevel",
+    "InteractionType",
+    "InteractionResponseType",
+    "NSFWLevel",
+    "MFALevel",
+    "Locale",
+    "EntityType",
+    "EventStatus",
+    "AppCommandType",
+    "AppCommandOptionType",
+    "AppCommandPermissionType",
+    "AutoModRuleTriggerType",
+    "AutoModRuleEventType",
+    "AutoModRuleActionType",
+    "ForumLayoutType",
+    "ForumOrderType",
+    "SelectDefaultValueType",
+    "SKUType",
+    "EntitlementType",
+    "EntitlementOwnerType",
+    "PollLayoutType",
+    "InviteType",
+    "ReactionType",
+    "VoiceChannelEffectAnimationType",
+    "SubscriptionStatus",
+    "MessageReferenceType",
+    "StatusDisplayType",
+    "OnboardingPromptType",
+    "OnboardingMode",
+    "SeparatorSpacing",
+    "MediaItemLoadingState",
+    "CollectibleType",
+    "NameplatePalette",
 )
 
 
 def _create_value_cls(name: str, comparable: bool):
     # All the type ignores here are due to the type checker being unable to recognise
     # Runtime type creation without exploding.
-    cls = namedtuple('_EnumValue_' + name, 'name value')
-    cls.__repr__ = lambda self: f'<{name}.{self.name}: {self.value!r}>'
-    cls.__str__ = lambda self: f'{name}.{self.name}'
+    cls = namedtuple("_EnumValue_" + name, "name value")
+    cls.__repr__ = lambda self: f"<{name}.{self.name}: {self.value!r}>"
+    cls.__str__ = lambda self: f"{name}.{self.name}"
     if comparable:
-        cls.__le__ = lambda self, other: isinstance(other, self.__class__) and self.value <= other.value
-        cls.__ge__ = lambda self, other: isinstance(other, self.__class__) and self.value >= other.value
-        cls.__lt__ = lambda self, other: isinstance(other, self.__class__) and self.value < other.value
-        cls.__gt__ = lambda self, other: isinstance(other, self.__class__) and self.value > other.value
+        cls.__le__ = lambda self, other: (
+            isinstance(other, self.__class__) and self.value <= other.value
+        )
+        cls.__ge__ = lambda self, other: (
+            isinstance(other, self.__class__) and self.value >= other.value
+        )
+        cls.__lt__ = lambda self, other: (
+            isinstance(other, self.__class__) and self.value < other.value
+        )
+        cls.__gt__ = lambda self, other: (
+            isinstance(other, self.__class__) and self.value > other.value
+        )
     return cls
 
 
 def _is_descriptor(obj):
-    return hasattr(obj, '__get__') or hasattr(obj, '__set__') or hasattr(obj, '__delete__')
+    return hasattr(obj, "__get__") or hasattr(obj, "__set__") or hasattr(obj, "__delete__")
 
 
 class EnumMeta(type):
@@ -130,7 +150,7 @@ class EnumMeta(type):
         value_cls = _create_value_cls(name, comparable)
         for key, value in list(attrs.items()):
             is_descriptor = _is_descriptor(value)
-            if key[0] == '_' and not is_descriptor:
+            if key[0] == "_" and not is_descriptor:
                 continue
 
             # Special case classmethod to just pass through
@@ -152,10 +172,10 @@ class EnumMeta(type):
             member_mapping[key] = new_value
             attrs[key] = new_value
 
-        attrs['_enum_value_map_'] = value_mapping
-        attrs['_enum_member_map_'] = member_mapping
-        attrs['_enum_member_names_'] = member_names
-        attrs['_enum_value_cls_'] = value_cls
+        attrs["_enum_value_map_"] = value_mapping
+        attrs["_enum_member_map_"] = member_mapping
+        attrs["_enum_member_names_"] = member_names
+        attrs["_enum_value_cls_"] = value_cls
         actual_cls = super().__new__(cls, name, bases, attrs)
         value_cls._actual_enum_cls_ = actual_cls  # type: ignore # Runtime attribute isn't understood
         return actual_cls
@@ -170,7 +190,7 @@ class EnumMeta(type):
         return len(cls._enum_member_names_)
 
     def __repr__(cls) -> str:
-        return f'<enum {cls.__name__}>'
+        return f"<enum {cls.__name__}>"
 
     @property
     def __members__(cls) -> Mapping[str, Any]:
@@ -179,17 +199,17 @@ class EnumMeta(type):
     def __call__(cls, value: str) -> Any:
         try:
             return cls._enum_value_map_[value]
-        except (KeyError, TypeError):
-            raise ValueError(f'{value!r} is not a valid {cls.__name__}')
+        except KeyError, TypeError:
+            raise ValueError(f"{value!r} is not a valid {cls.__name__}")
 
     def __getitem__(cls, key: str) -> Any:
         return cls._enum_member_map_[key]
 
     def __setattr__(cls, name: str, value: Any) -> None:
-        raise TypeError('Enums are immutable.')
+        raise TypeError("Enums are immutable.")
 
     def __delattr__(cls, attr: str) -> None:
-        raise TypeError('Enums are immutable')
+        raise TypeError("Enums are immutable")
 
     def __instancecheck__(self, instance: Any) -> bool:
         # isinstance(x, Y)
@@ -209,7 +229,7 @@ else:
         def try_value(cls, value):
             try:
                 return cls._enum_value_map_[value]
-            except (KeyError, TypeError):
+            except KeyError, TypeError:
                 return value
 
 
@@ -324,12 +344,12 @@ class ContentFilter(Enum, comparable=True):
 
 
 class Status(Enum):
-    online = 'online'
-    offline = 'offline'
-    idle = 'idle'
-    dnd = 'dnd'
-    do_not_disturb = 'dnd'
-    invisible = 'invisible'
+    online = "online"
+    offline = "offline"
+    idle = "idle"
+    dnd = "dnd"
+    do_not_disturb = "dnd"
+    invisible = "invisible"
 
     def __str__(self) -> str:
         return self.value
@@ -509,49 +529,49 @@ class AuditLogAction(Enum):
     def target_type(self) -> Optional[str]:
         v = self.value
         if v == -1:
-            return 'all'
+            return "all"
         elif v < 10:
-            return 'guild'
+            return "guild"
         elif v < 20:
-            return 'channel'
+            return "channel"
         elif v < 30:
-            return 'user'
+            return "user"
         elif v < 40:
-            return 'role'
+            return "role"
         elif v < 50:
-            return 'invite'
+            return "invite"
         elif v < 60:
-            return 'webhook'
+            return "webhook"
         elif v < 70:
-            return 'emoji'
+            return "emoji"
         elif v == 73:
-            return 'channel'
+            return "channel"
         elif v < 80:
-            return 'message'
+            return "message"
         elif v < 83:
-            return 'integration'
+            return "integration"
         elif v < 90:
-            return 'stage_instance'
+            return "stage_instance"
         elif v < 93:
-            return 'sticker'
+            return "sticker"
         elif v < 103:
-            return 'guild_scheduled_event'
+            return "guild_scheduled_event"
         elif v < 113:
-            return 'thread'
+            return "thread"
         elif v < 122:
-            return 'integration_or_app_command'
+            return "integration_or_app_command"
         elif 139 < v < 143:
-            return 'auto_moderation'
+            return "auto_moderation"
         elif v < 147:
-            return 'user'
+            return "user"
         elif v < 152:
-            return 'creator_monetization'
+            return "creator_monetization"
         elif v < 166:
-            return 'onboarding_prompt'
+            return "onboarding_prompt"
         elif v < 168:
-            return 'onboarding'
+            return "onboarding"
         elif v < 192:
-            return 'home_settings'
+            return "home_settings"
 
 
 class UserFlags(Enum):
@@ -596,9 +616,9 @@ class TeamMembershipState(Enum):
 
 
 class TeamMemberRole(Enum):
-    admin = 'admin'
-    developer = 'developer'
-    read_only = 'read_only'
+    admin = "admin"
+    developer = "developer"
+    read_only = "read_only"
 
 
 class WebhookType(Enum):
@@ -636,7 +656,7 @@ class StickerFormatType(Enum):
             StickerFormatType.gif: 'gif',
         }
         # fmt: on
-        return lookup.get(self, 'png')
+        return lookup.get(self, "png")
 
 
 class InviteTarget(Enum):
@@ -751,74 +771,74 @@ class MFALevel(Enum, comparable=True):
 
 
 _UNICODE_LANG_MAP: Dict[str, str] = {
-    'bg': 'bg-BG',
-    'zh-CN': 'zh-CN',
-    'zh-TW': 'zh-TW',
-    'hr': 'hr-HR',
-    'cs': 'cs-CZ',
-    'da': 'da-DK',
-    'nl': 'nl-NL',
-    'en-US': 'en-US',
-    'en-GB': 'en-GB',
-    'fi': 'fi-FI',
-    'fr': 'fr-FR',
-    'de': 'de-DE',
-    'el': 'el-GR',
-    'hi': 'hi-IN',
-    'hu': 'hu-HU',
-    'id': 'id-ID',
-    'it': 'it-IT',
-    'ja': 'ja-JP',
-    'ko': 'ko-KR',
-    'lt': 'lt-LT',
-    'no': 'no-NO',
-    'pl': 'pl-PL',
-    'pt-BR': 'pt-BR',
-    'ro': 'ro-RO',
-    'ru': 'ru-RU',
-    'es-ES': 'es-ES',
-    'es-419': 'es-419',
-    'sv-SE': 'sv-SE',
-    'th': 'th-TH',
-    'tr': 'tr-TR',
-    'uk': 'uk-UA',
-    'vi': 'vi-VN',
+    "bg": "bg-BG",
+    "zh-CN": "zh-CN",
+    "zh-TW": "zh-TW",
+    "hr": "hr-HR",
+    "cs": "cs-CZ",
+    "da": "da-DK",
+    "nl": "nl-NL",
+    "en-US": "en-US",
+    "en-GB": "en-GB",
+    "fi": "fi-FI",
+    "fr": "fr-FR",
+    "de": "de-DE",
+    "el": "el-GR",
+    "hi": "hi-IN",
+    "hu": "hu-HU",
+    "id": "id-ID",
+    "it": "it-IT",
+    "ja": "ja-JP",
+    "ko": "ko-KR",
+    "lt": "lt-LT",
+    "no": "no-NO",
+    "pl": "pl-PL",
+    "pt-BR": "pt-BR",
+    "ro": "ro-RO",
+    "ru": "ru-RU",
+    "es-ES": "es-ES",
+    "es-419": "es-419",
+    "sv-SE": "sv-SE",
+    "th": "th-TH",
+    "tr": "tr-TR",
+    "uk": "uk-UA",
+    "vi": "vi-VN",
 }
 
 
 class Locale(Enum):
-    american_english = 'en-US'
-    british_english = 'en-GB'
-    bulgarian = 'bg'
-    chinese = 'zh-CN'
-    taiwan_chinese = 'zh-TW'
-    croatian = 'hr'
-    czech = 'cs'
-    indonesian = 'id'
-    danish = 'da'
-    dutch = 'nl'
-    finnish = 'fi'
-    french = 'fr'
-    german = 'de'
-    greek = 'el'
-    hindi = 'hi'
-    hungarian = 'hu'
-    italian = 'it'
-    japanese = 'ja'
-    korean = 'ko'
-    latin_american_spanish = 'es-419'
-    lithuanian = 'lt'
-    norwegian = 'no'
-    polish = 'pl'
-    brazil_portuguese = 'pt-BR'
-    romanian = 'ro'
-    russian = 'ru'
-    spain_spanish = 'es-ES'
-    swedish = 'sv-SE'
-    thai = 'th'
-    turkish = 'tr'
-    ukrainian = 'uk'
-    vietnamese = 'vi'
+    american_english = "en-US"
+    british_english = "en-GB"
+    bulgarian = "bg"
+    chinese = "zh-CN"
+    taiwan_chinese = "zh-TW"
+    croatian = "hr"
+    czech = "cs"
+    indonesian = "id"
+    danish = "da"
+    dutch = "nl"
+    finnish = "fi"
+    french = "fr"
+    german = "de"
+    greek = "el"
+    hindi = "hi"
+    hungarian = "hu"
+    italian = "it"
+    japanese = "ja"
+    korean = "ko"
+    latin_american_spanish = "es-419"
+    lithuanian = "lt"
+    norwegian = "no"
+    polish = "pl"
+    brazil_portuguese = "pt-BR"
+    romanian = "ro"
+    russian = "ru"
+    spain_spanish = "es-ES"
+    swedish = "sv-SE"
+    thai = "th"
+    turkish = "tr"
+    ukrainian = "uk"
+    vietnamese = "vi"
 
     def __str__(self) -> str:
         return self.value
@@ -828,7 +848,7 @@ class Locale(Enum):
         return _UNICODE_LANG_MAP.get(self.value, self.value)
 
 
-E = TypeVar('E', bound='Enum')
+E = TypeVar("E", bound="Enum")
 
 
 class EntityType(Enum):
@@ -906,9 +926,9 @@ class ForumOrderType(Enum):
 
 
 class SelectDefaultValueType(Enum):
-    user = 'user'
-    role = 'role'
-    channel = 'channel'
+    user = "user"
+    role = "role"
+    channel = "channel"
 
 
 class SKUType(Enum):
@@ -989,26 +1009,26 @@ class MediaItemLoadingState(Enum):
 
 
 class CollectibleType(Enum):
-    nameplate = 'nameplate'
+    nameplate = "nameplate"
 
 
 class NameplatePalette(Enum):
-    crimson = 'crimson'
-    berry = 'berry'
-    sky = 'sky'
-    teal = 'teal'
-    forest = 'forest'
-    bubble_gum = 'bubble_gum'
-    violet = 'violet'
-    cobalt = 'cobalt'
-    clover = 'clover'
-    lemon = 'lemon'
-    white = 'white'
+    crimson = "crimson"
+    berry = "berry"
+    sky = "sky"
+    teal = "teal"
+    forest = "forest"
+    bubble_gum = "bubble_gum"
+    violet = "violet"
+    cobalt = "cobalt"
+    clover = "clover"
+    lemon = "lemon"
+    white = "white"
 
 
 def create_unknown_value(cls: Type[E], val: Any) -> E:
     value_cls = cls._enum_value_cls_  # type: ignore # This is narrowed below
-    name = f'unknown_{val}'
+    name = f"unknown_{val}"
     return value_cls(name=name, value=val)
 
 
@@ -1020,5 +1040,5 @@ def try_enum(cls: Type[E], val: Any) -> E:
 
     try:
         return cls._enum_value_map_[val]  # type: ignore # All errors are caught below
-    except (KeyError, TypeError, AttributeError):
+    except KeyError, TypeError, AttributeError:
         return create_unknown_value(cls, val)

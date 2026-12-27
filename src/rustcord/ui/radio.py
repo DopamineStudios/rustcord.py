@@ -50,7 +50,7 @@ __all__ = (
 )
 # fmt: on
 
-V = TypeVar('V', bound='BaseView', covariant=True)
+V = TypeVar("V", bound="BaseView", covariant=True)
 
 
 class RadioGroup(Item[V]):
@@ -73,10 +73,10 @@ class RadioGroup(Item[V]):
     """
 
     __item_repr_attributes__: Tuple[str, ...] = (
-        'id',
-        'custom_id',
-        'options',
-        'required',
+        "id",
+        "custom_id",
+        "options",
+        "required",
     )
 
     def __init__(
@@ -91,7 +91,7 @@ class RadioGroup(Item[V]):
         self._provided_custom_id = custom_id is not MISSING
         custom_id = os.urandom(16).hex() if custom_id is MISSING else custom_id
         if not isinstance(custom_id, str):
-            raise TypeError(f'expected custom_id to be str not {custom_id.__class__.__name__}')
+            raise TypeError(f"expected custom_id to be str not {custom_id.__class__.__name__}")
 
         self._underlying: RadioGroupComponent = RadioGroupComponent._raw_construct(
             id=id,
@@ -124,7 +124,7 @@ class RadioGroup(Item[V]):
     @custom_id.setter
     def custom_id(self, value: str) -> None:
         if not isinstance(value, str):
-            raise TypeError('custom_id must be a str')
+            raise TypeError("custom_id must be a str")
 
         self._underlying.custom_id = value
         self._provided_custom_id = True
@@ -141,8 +141,10 @@ class RadioGroup(Item[V]):
 
     @options.setter
     def options(self, value: List[RadioGroupOption]) -> None:
-        if not isinstance(value, list) or not all(isinstance(obj, RadioGroupOption) for obj in value):
-            raise TypeError('options must be a list of RadioGroupOption')
+        if not isinstance(value, list) or not all(
+            isinstance(obj, RadioGroupOption) for obj in value
+        ):
+            raise TypeError("options must be a list of RadioGroupOption")
 
         self._underlying.options = value
 
@@ -204,7 +206,7 @@ class RadioGroup(Item[V]):
         """
 
         if len(self._underlying.options) >= 10:
-            raise ValueError('maximum number of options already provided (10)')
+            raise ValueError("maximum number of options already provided (10)")
 
         self._underlying.options.append(option)
 
@@ -228,9 +230,12 @@ class RadioGroup(Item[V]):
         self._underlying = component
 
     def _handle_submit(
-        self, interaction: Interaction, data: ModalSubmitRadioGroupInteractionDataPayload, resolved: Dict[ResolveKey, Any]
+        self,
+        interaction: Interaction,
+        data: ModalSubmitRadioGroupInteractionDataPayload,
+        resolved: Dict[ResolveKey, Any],
     ) -> None:
-        self._value = data.get('value')
+        self._value = data.get("value")
 
     @classmethod
     def from_component(cls, component: RadioGroupComponent) -> Self:

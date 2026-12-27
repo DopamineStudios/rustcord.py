@@ -40,8 +40,8 @@ if TYPE_CHECKING:
 
 
 __all__ = (
-    'RawPresenceUpdateEvent',
-    'ClientStatus',
+    "RawPresenceUpdateEvent",
+    "ClientStatus",
 )
 
 
@@ -52,32 +52,32 @@ class ClientStatus:
     .. versionadded:: 2.5
     """
 
-    __slots__ = ('_status', 'desktop', 'mobile', 'web')
+    __slots__ = ("_status", "desktop", "mobile", "web")
 
     def __init__(self, *, status: str = MISSING, data: ClientStatusPayload = MISSING) -> None:
-        self._status: str = status or 'offline'
+        self._status: str = status or "offline"
 
         data = data or {}
-        self.desktop: Optional[str] = data.get('desktop')
-        self.mobile: Optional[str] = data.get('mobile')
-        self.web: Optional[str] = data.get('web')
+        self.desktop: Optional[str] = data.get("desktop")
+        self.mobile: Optional[str] = data.get("mobile")
+        self.web: Optional[str] = data.get("web")
 
     def __repr__(self) -> str:
         attrs = [
-            ('_status', self._status),
-            ('desktop', self.desktop),
-            ('mobile', self.mobile),
-            ('web', self.web),
+            ("_status", self._status),
+            ("desktop", self.desktop),
+            ("mobile", self.mobile),
+            ("web", self.web),
         ]
-        inner = ' '.join('%s=%r' % t for t in attrs)
-        return f'<{self.__class__.__name__} {inner}>'
+        inner = " ".join("%s=%r" % t for t in attrs)
+        return f"<{self.__class__.__name__} {inner}>"
 
     def _update(self, status: str, data: ClientStatusPayload, /) -> None:
         self._status = status
 
-        self.desktop = data.get('desktop')
-        self.mobile = data.get('mobile')
-        self.web = data.get('web')
+        self.desktop = data.get("desktop")
+        self.mobile = data.get("mobile")
+        self.web = data.get("web")
 
     @classmethod
     def _copy(cls, client_status: Self, /) -> Self:
@@ -104,17 +104,17 @@ class ClientStatus:
     @property
     def mobile_status(self) -> Status:
         """:class:`Status`: The user's status on a mobile device, if applicable."""
-        return try_enum(Status, self.mobile or 'offline')
+        return try_enum(Status, self.mobile or "offline")
 
     @property
     def desktop_status(self) -> Status:
         """:class:`Status`: The user's status on the desktop client, if applicable."""
-        return try_enum(Status, self.desktop or 'offline')
+        return try_enum(Status, self.desktop or "offline")
 
     @property
     def web_status(self) -> Status:
         """:class:`Status`: The user's status on the web client, if applicable."""
-        return try_enum(Status, self.web or 'offline')
+        return try_enum(Status, self.web or "offline")
 
     def is_on_mobile(self) -> bool:
         """:class:`bool`: A helper function that determines if a user is active on a mobile device."""
@@ -141,11 +141,15 @@ class RawPresenceUpdateEvent(_RawReprMixin):
         if they are listening to a song with a title longer than ``128`` characters. See :issue:`1738` for more information.
     """
 
-    __slots__ = ('user_id', 'guild_id', 'guild', 'client_status', 'activities')
+    __slots__ = ("user_id", "guild_id", "guild", "client_status", "activities")
 
     def __init__(self, *, data: PartialPresenceUpdate, state: ConnectionState) -> None:
-        self.user_id: int = int(data['user']['id'])
-        self.client_status: ClientStatus = ClientStatus(status=data['status'], data=data['client_status'])
-        self.activities: Tuple[ActivityTypes, ...] = tuple(create_activity(d, state) for d in data['activities'])
-        self.guild_id: Optional[int] = _get_as_snowflake(data, 'guild_id')
+        self.user_id: int = int(data["user"]["id"])
+        self.client_status: ClientStatus = ClientStatus(
+            status=data["status"], data=data["client_status"]
+        )
+        self.activities: Tuple[ActivityTypes, ...] = tuple(
+            create_activity(d, state) for d in data["activities"]
+        )
+        self.guild_id: Optional[int] = _get_as_snowflake(data, "guild_id")
         self.guild: Optional[Guild] = state._get_guild(self.guild_id)

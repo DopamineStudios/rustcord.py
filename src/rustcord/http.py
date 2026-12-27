@@ -32,7 +32,14 @@ from typing import Any, ClassVar, Dict, List, NamedTuple, Optional, Sequence, Tu
 import aiohttp
 
 from ._rustcord import HttpClient as _PyHttpClient
-from .errors import DiscordServerError, Forbidden, HTTPException, NotFound, RateLimited, GatewayNotFound
+from .errors import (
+    DiscordServerError,
+    Forbidden,
+    HTTPException,
+    NotFound,
+    RateLimited,
+    GatewayNotFound,
+)
 from .utils import MISSING
 from . import __version__
 
@@ -40,9 +47,9 @@ _log = logging.getLogger(__name__)
 
 
 async def json_or_text(response: aiohttp.ClientResponse) -> Union[Dict[str, Any], str]:
-    text = await response.text(encoding='utf-8')
+    text = await response.text(encoding="utf-8")
     try:
-        if response.headers.get('content-type', '').startswith('application/json'):
+        if response.headers.get("content-type", "").startswith("application/json"):
             return json.loads(text)
     except Exception:
         pass
@@ -60,7 +67,7 @@ class MultipartParameters(NamedTuple):
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         if self.files:
             for file in self.files:
-                if hasattr(file, 'close'):
+                if hasattr(file, "close"):
                     file.close()
 
 
@@ -89,37 +96,41 @@ def handle_message_parameters(
     poll: Optional[Any] = MISSING,
 ) -> MultipartParameters:
     if files is not MISSING and file is not MISSING:
-        raise TypeError('Cannot mix file and files keyword arguments.')
+        raise TypeError("Cannot mix file and files keyword arguments.")
     if embeds is not MISSING and embed is not MISSING:
-        raise TypeError('Cannot mix embed and embeds keyword arguments.')
+        raise TypeError("Cannot mix embed and embeds keyword arguments.")
 
     if file is not MISSING:
         files = [file]
 
     payload: Dict[str, Any] = {}
     if embeds is not MISSING and embeds is not None:
-        payload['embeds'] = [e.to_dict() for e in embeds]
+        payload["embeds"] = [e.to_dict() for e in embeds]
     if embed is not MISSING:
         if embed is None:
-            payload['embeds'] = []
+            payload["embeds"] = []
         else:
-            payload['embeds'] = [embed.to_dict()]
+            payload["embeds"] = [embed.to_dict()]
     if content is not MISSING and content is not None:
-        payload['content'] = str(content)
+        payload["content"] = str(content)
     if tts:
-        payload['tts'] = True
+        payload["tts"] = True
     if allowed_mentions is not MISSING and allowed_mentions is not None:
-        payload['allowed_mentions'] = allowed_mentions.to_dict()
+        payload["allowed_mentions"] = allowed_mentions.to_dict()
     if poll is not MISSING and poll is not None:
-        payload['poll'] = poll.to_dict() if hasattr(poll, 'to_dict') else poll
+        payload["poll"] = poll.to_dict() if hasattr(poll, "to_dict") else poll
 
-    return MultipartParameters(payload=payload, multipart=None, files=files if files is not MISSING else None)
+    return MultipartParameters(
+        payload=payload, multipart=None, files=files if files is not MISSING else None
+    )
 
 
 class Route:
-    BASE: ClassVar[str] = 'https://discord.com/api/v10'
+    BASE: ClassVar[str] = "https://discord.com/api/v10"
 
-    def __init__(self, method: str, path: str, *, metadata: Optional[str] = None, **parameters: Any) -> None:
+    def __init__(
+        self, method: str, path: str, *, metadata: Optional[str] = None, **parameters: Any
+    ) -> None:
         self.path: str = path
         self.method: str = method
         self.metadata: Optional[str] = metadata
@@ -127,21 +138,23 @@ class Route:
         if parameters:
             url = url.format_map({k: str(v) for k, v in parameters.items()})
         self.url: str = url
-        self.channel_id: Optional[Any] = parameters.get('channel_id')
-        self.guild_id: Optional[Any] = parameters.get('guild_id')
-        self.webhook_id: Optional[Any] = parameters.get('webhook_id')
-        self.webhook_token: Optional[str] = parameters.get('webhook_token')
+        self.channel_id: Optional[Any] = parameters.get("channel_id")
+        self.guild_id: Optional[Any] = parameters.get("guild_id")
+        self.webhook_id: Optional[Any] = parameters.get("webhook_id")
+        self.webhook_token: Optional[str] = parameters.get("webhook_token")
 
     @property
     def key(self) -> str:
         if self.metadata:
-            return f'{self.method} {self.path}:{self.metadata}'
-        return f'{self.method} {self.path}'
+            return f"{self.method} {self.path}:{self.metadata}"
+        return f"{self.method} {self.path}"
 
     @property
     def major_parameters(self) -> str:
-        return '+'.join(
-            str(k) for k in (self.channel_id, self.guild_id, self.webhook_id, self.webhook_token) if k is not None
+        return "+".join(
+            str(k)
+            for k in (self.channel_id, self.guild_id, self.webhook_id, self.webhook_token)
+            if k is not None
         )
 
 
@@ -180,7 +193,9 @@ class HTTPClient:
         self.proxy_auth: Optional[aiohttp.BasicAuth] = proxy_auth
         self.max_ratelimit_timeout: Optional[float] = max_ratelimit_timeout
 
-        user_agent = 'DiscordBot (https://github.com/Rapptz/discord.py {0}) Python/{1[0]}.{1[1]} aiohttp/{2}'
+        user_agent = (
+            "DiscordBot (https://github.com/Rapptz/discord.py {0}) Python/{1[0]}.{1[1]} aiohttp/{2}"
+        )
         self.user_agent: str = user_agent.format(__version__, sys.version_info, aiohttp.__version__)
 
     @property
@@ -190,7 +205,9 @@ class HTTPClient:
                 self.loop = asyncio.get_running_loop()
             except RuntimeError:
                 pass
-            self._session_obj = aiohttp.ClientSession(connector=self.connector, connector_owner=self.connector is None)
+            self._session_obj = aiohttp.ClientSession(
+                connector=self.connector, connector_owner=self.connector is None
+            )
         return self._session_obj
 
     @property
@@ -211,20 +228,20 @@ class HTTPClient:
     async def static_login(self, token: str, *, bot: bool = True) -> Dict[str, Any]:
         self.token = token
         await self._client.set_token(token)
-        data = await self.request(Route('GET', '/users/@me'))
+        data = await self.request(Route("GET", "/users/@me"))
         return data
 
     async def ws_connect(self, url: str, *, compress: int = 0) -> aiohttp.ClientWebSocketResponse:
         kwargs = {
-            'proxy': self.proxy,
-            'proxy_auth': self.proxy_auth,
-            'max_msg_size': 0,
-            'timeout': 30.0,
-            'autoclose': False,
-            'headers': {'User-Agent': self.user_agent},
+            "proxy": self.proxy,
+            "proxy_auth": self.proxy_auth,
+            "max_msg_size": 0,
+            "timeout": 30.0,
+            "autoclose": False,
+            "headers": {"User-Agent": self.user_agent},
         }
         if compress:
-            kwargs['compress'] = compress
+            kwargs["compress"] = compress
         return await self.session.ws_connect(url, **kwargs)
 
     async def request(
@@ -236,12 +253,12 @@ class HTTPClient:
         reason: Optional[str] = None,
     ) -> Any:
         method = route.method
-        path = route.url[len(Route.BASE):]
+        path = route.url[len(Route.BASE) :]
         json_str = json.dumps(json) if json is not None else None
 
-        headers = {'User-Agent': self.user_agent}
+        headers = {"User-Agent": self.user_agent}
         if reason is not None:
-            headers['X-Audit-Log-Reason'] = reason
+            headers["X-Audit-Log-Reason"] = reason
 
         try:
             res_str = await self._client.request(method, path, json_str)
@@ -250,75 +267,140 @@ class HTTPClient:
             return json.loads(res_str) if res_str else None
         except RuntimeError as e:
             err_msg = str(e)
-            if 'Forbidden:' in err_msg:
+            if "Forbidden:" in err_msg:
                 raise Forbidden(None, err_msg)  # type: ignore
-            elif 'NotFound:' in err_msg:
+            elif "NotFound:" in err_msg:
                 raise NotFound(None, err_msg)  # type: ignore
-            elif 'RateLimited:' in err_msg:
+            elif "RateLimited:" in err_msg:
                 raise RateLimited(None, err_msg)  # type: ignore
-            elif 'DiscordServerError:' in err_msg:
+            elif "DiscordServerError:" in err_msg:
                 raise DiscordServerError(None, err_msg)  # type: ignore
             else:
                 raise HTTPException(None, err_msg)  # type: ignore
 
     async def get_bot_gateway(self) -> Tuple[int, str, Any]:
         try:
-            data = await self.request(Route('GET', '/gateway/bot'))
+            data = await self.request(Route("GET", "/gateway/bot"))
         except HTTPException as exc:
             raise GatewayNotFound() from exc
-        return data['shards'], data['url'], data['session_start_limit']
+        return data["shards"], data["url"], data["session_start_limit"]
 
     def get_global_commands(self, application_id: Any) -> Any:
-        return self.request(Route('GET', '/applications/{application_id}/commands', application_id=application_id))
+        return self.request(
+            Route("GET", "/applications/{application_id}/commands", application_id=application_id)
+        )
 
     def get_global_command(self, application_id: Any, command_id: Any) -> Any:
-        r = Route('GET', '/applications/{application_id}/commands/{command_id}', application_id=application_id, command_id=command_id)
+        r = Route(
+            "GET",
+            "/applications/{application_id}/commands/{command_id}",
+            application_id=application_id,
+            command_id=command_id,
+        )
         return self.request(r)
 
     def upsert_global_command(self, application_id: Any, payload: Any) -> Any:
-        r = Route('POST', '/applications/{application_id}/commands', application_id=application_id)
+        r = Route("POST", "/applications/{application_id}/commands", application_id=application_id)
         return self.request(r, json=payload)
 
     def edit_global_command(self, application_id: Any, command_id: Any, payload: Any) -> Any:
-        r = Route('PATCH', '/applications/{application_id}/commands/{command_id}', application_id=application_id, command_id=command_id)
+        r = Route(
+            "PATCH",
+            "/applications/{application_id}/commands/{command_id}",
+            application_id=application_id,
+            command_id=command_id,
+        )
         return self.request(r, json=payload)
 
     def delete_global_command(self, application_id: Any, command_id: Any) -> Any:
-        r = Route('DELETE', '/applications/{application_id}/commands/{command_id}', application_id=application_id, command_id=command_id)
+        r = Route(
+            "DELETE",
+            "/applications/{application_id}/commands/{command_id}",
+            application_id=application_id,
+            command_id=command_id,
+        )
         return self.request(r)
 
     def bulk_upsert_global_commands(self, application_id: Any, payload: Any) -> Any:
-        r = Route('PUT', '/applications/{application_id}/commands', application_id=application_id)
+        r = Route("PUT", "/applications/{application_id}/commands", application_id=application_id)
         return self.request(r, json=payload)
 
     def get_guild_commands(self, application_id: Any, guild_id: Any) -> Any:
-        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands', application_id=application_id, guild_id=guild_id)
+        r = Route(
+            "GET",
+            "/applications/{application_id}/guilds/{guild_id}/commands",
+            application_id=application_id,
+            guild_id=guild_id,
+        )
         return self.request(r)
 
     def get_guild_command(self, application_id: Any, guild_id: Any, command_id: Any) -> Any:
-        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}', application_id=application_id, guild_id=guild_id, command_id=command_id)
+        r = Route(
+            "GET",
+            "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}",
+            application_id=application_id,
+            guild_id=guild_id,
+            command_id=command_id,
+        )
         return self.request(r)
 
     def upsert_guild_command(self, application_id: Any, guild_id: Any, payload: Any) -> Any:
-        r = Route('POST', '/applications/{application_id}/guilds/{guild_id}/commands', application_id=application_id, guild_id=guild_id)
+        r = Route(
+            "POST",
+            "/applications/{application_id}/guilds/{guild_id}/commands",
+            application_id=application_id,
+            guild_id=guild_id,
+        )
         return self.request(r, json=payload)
 
-    def edit_guild_command(self, application_id: Any, guild_id: Any, command_id: Any, payload: Any) -> Any:
-        r = Route('PATCH', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}', application_id=application_id, guild_id=guild_id, command_id=command_id)
+    def edit_guild_command(
+        self, application_id: Any, guild_id: Any, command_id: Any, payload: Any
+    ) -> Any:
+        r = Route(
+            "PATCH",
+            "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}",
+            application_id=application_id,
+            guild_id=guild_id,
+            command_id=command_id,
+        )
         return self.request(r, json=payload)
 
     def delete_guild_command(self, application_id: Any, guild_id: Any, command_id: Any) -> Any:
-        r = Route('DELETE', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}', application_id=application_id, guild_id=guild_id, command_id=command_id)
+        r = Route(
+            "DELETE",
+            "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}",
+            application_id=application_id,
+            guild_id=guild_id,
+            command_id=command_id,
+        )
         return self.request(r)
 
     def bulk_upsert_guild_commands(self, application_id: Any, guild_id: Any, payload: Any) -> Any:
-        r = Route('PUT', '/applications/{application_id}/guilds/{guild_id}/commands', application_id=application_id, guild_id=guild_id)
+        r = Route(
+            "PUT",
+            "/applications/{application_id}/guilds/{guild_id}/commands",
+            application_id=application_id,
+            guild_id=guild_id,
+        )
         return self.request(r, json=payload)
 
-    def get_application_command_permissions(self, application_id: Any, guild_id: Any, command_id: Any) -> Any:
-        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}/permissions', application_id=application_id, guild_id=guild_id, command_id=command_id)
+    def get_application_command_permissions(
+        self, application_id: Any, guild_id: Any, command_id: Any
+    ) -> Any:
+        r = Route(
+            "GET",
+            "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}/permissions",
+            application_id=application_id,
+            guild_id=guild_id,
+            command_id=command_id,
+        )
         return self.request(r)
 
     def get_guild_application_command_permissions(self, application_id: Any, guild_id: Any) -> Any:
-        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands/permissions', application_id=application_id, guild_id=guild_id)
+        r = Route(
+            "GET",
+            "/applications/{application_id}/guilds/{guild_id}/commands/permissions",
+            application_id=application_id,
+            guild_id=guild_id,
+        )
         return self.request(r)

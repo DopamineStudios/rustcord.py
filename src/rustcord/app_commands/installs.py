@@ -26,8 +26,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, List, Optional, Sequence
 
 __all__ = (
-    'AppInstallationType',
-    'AppCommandContext',
+    "AppInstallationType",
+    "AppCommandContext",
 )
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ class AppInstallationType:
         Whether the integration is a user install.
     """
 
-    __slots__ = ('_guild', '_user')
+    __slots__ = ("_guild", "_user")
 
     GUILD: ClassVar[int] = 0
     USER: ClassVar[int] = 1
@@ -58,7 +58,7 @@ class AppInstallationType:
         self._user: Optional[bool] = user
 
     def __repr__(self):
-        return f'<AppInstallationType guild={self.guild!r} user={self.user!r}>'
+        return f"<AppInstallationType guild={self.guild!r} user={self.user!r}>"
 
     @property
     def guild(self) -> bool:
@@ -88,7 +88,9 @@ class AppInstallationType:
     def _is_unset(self) -> bool:
         return all(x is None for x in (self._guild, self._user))
 
-    def _merge_to_array(self, other: Optional[AppInstallationType]) -> Optional[List[InteractionInstallationType]]:
+    def _merge_to_array(
+        self, other: Optional[AppInstallationType]
+    ) -> Optional[List[InteractionInstallationType]]:
         result = self.merge(other) if other is not None else self
         if result._is_unset():
             return None
@@ -132,7 +134,7 @@ class AppCommandContext:
     DM_CHANNEL: ClassVar[int] = 1
     PRIVATE_CHANNEL: ClassVar[int] = 2
 
-    __slots__ = ('_guild', '_dm_channel', '_private_channel')
+    __slots__ = ("_guild", "_dm_channel", "_private_channel")
 
     def __init__(
         self,
@@ -146,7 +148,7 @@ class AppCommandContext:
         self._private_channel: Optional[bool] = private_channel
 
     def __repr__(self) -> str:
-        return f'<AppCommandContext guild={self.guild!r} dm_channel={self.dm_channel!r} private_channel={self.private_channel!r}>'
+        return f"<AppCommandContext guild={self.guild!r} dm_channel={self.dm_channel!r} private_channel={self.private_channel!r}>"
 
     @property
     def guild(self) -> bool:
@@ -178,13 +180,19 @@ class AppCommandContext:
     def merge(self, other: AppCommandContext) -> AppCommandContext:
         guild = self._guild if other._guild is None else other._guild
         dm_channel = self._dm_channel if other._dm_channel is None else other._dm_channel
-        private_channel = self._private_channel if other._private_channel is None else other._private_channel
-        return AppCommandContext(guild=guild, dm_channel=dm_channel, private_channel=private_channel)
+        private_channel = (
+            self._private_channel if other._private_channel is None else other._private_channel
+        )
+        return AppCommandContext(
+            guild=guild, dm_channel=dm_channel, private_channel=private_channel
+        )
 
     def _is_unset(self) -> bool:
         return all(x is None for x in (self._guild, self._dm_channel, self._private_channel))
 
-    def _merge_to_array(self, other: Optional[AppCommandContext]) -> Optional[List[InteractionContextType]]:
+    def _merge_to_array(
+        self, other: Optional[AppCommandContext]
+    ) -> Optional[List[InteractionContextType]]:
         result = self.merge(other) if other is not None else self
         if result._is_unset():
             return None

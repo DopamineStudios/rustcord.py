@@ -61,17 +61,17 @@ class PrimaryGuild:
             Users can have their primary guild publicly displayed while still having an :attr:`id` of ``None``. Be careful when checking this attribute!
     """
 
-    __slots__ = ('id', 'identity_enabled', 'tag', '_badge', '_state')
+    __slots__ = ("id", "identity_enabled", "tag", "_badge", "_state")
 
     def __init__(self, *, state: ConnectionState, data: PrimaryGuildPayload) -> None:
         self._state = state
         self._update(data)
 
     def _update(self, data: PrimaryGuildPayload):
-        self.id = _get_as_snowflake(data, 'identity_guild_id')
-        self.identity_enabled = data['identity_enabled']
-        self.tag = data.get('tag', None)
-        self._badge = data.get('badge')
+        self.id = _get_as_snowflake(data, "identity_guild_id")
+        self.identity_enabled = data["identity_enabled"]
+        self.tag = data.get("tag", None)
+        self._badge = data.get("badge")
 
     @property
     def badge(self) -> Optional[Asset]:
@@ -89,8 +89,10 @@ class PrimaryGuild:
 
     @classmethod
     def _default(cls, state: ConnectionState) -> Self:
-        payload: PrimaryGuildPayload = {'identity_enabled': False}  # type: ignore
+        payload: PrimaryGuildPayload = {"identity_enabled": False}  # type: ignore
         return cls(state=state, data=payload)
 
     def __repr__(self) -> str:
-        return f'<PrimaryGuild id={self.id} identity_enabled={self.identity_enabled} tag={self.tag!r}>'
+        return (
+            f"<PrimaryGuild id={self.id} identity_enabled={self.identity_enabled} tag={self.tag!r}>"
+        )

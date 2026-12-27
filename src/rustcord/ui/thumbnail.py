@@ -38,9 +38,9 @@ if TYPE_CHECKING:
     from .view import LayoutView
     from ..components import ThumbnailComponent
 
-V = TypeVar('V', bound='LayoutView', covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('Thumbnail',)
+__all__ = ("Thumbnail",)
 
 
 class Thumbnail(Item[V]):
@@ -63,16 +63,16 @@ class Thumbnail(Item[V]):
     """
 
     __slots__ = (
-        '_media',
-        'description',
-        'spoiler',
+        "_media",
+        "description",
+        "spoiler",
     )
     __item_repr_attributes__ = (
-        'media',
-        'description',
-        'spoiler',
-        'row',
-        'id',
+        "media",
+        "description",
+        "spoiler",
+        "row",
+        "id",
     )
 
     def __init__(
@@ -90,7 +90,9 @@ class Thumbnail(Item[V]):
             spoiler = spoiler if spoiler is not MISSING else media.spoiler
             media = media.uri
 
-        self._media: UnfurledMediaItem = UnfurledMediaItem(media) if isinstance(media, str) else media
+        self._media: UnfurledMediaItem = (
+            UnfurledMediaItem(media) if isinstance(media, str) else media
+        )
         self.description: Optional[str] = None if description is MISSING else description
         self.spoiler: bool = bool(spoiler)
 
@@ -114,7 +116,9 @@ class Thumbnail(Item[V]):
         elif isinstance(value, File):
             self._media = UnfurledMediaItem(value.uri)
         else:
-            raise TypeError(f'expected a str or UnfurledMediaItem, not {value.__class__.__name__!r}')
+            raise TypeError(
+                f"expected a str or UnfurledMediaItem, not {value.__class__.__name__!r}"
+            )
 
     @property
     def type(self) -> Literal[ComponentType.thumbnail]:
@@ -125,13 +129,13 @@ class Thumbnail(Item[V]):
 
     def to_component_dict(self) -> Dict[str, Any]:
         base = {
-            'type': self.type.value,
-            'spoiler': self.spoiler,
-            'media': self.media.to_dict(),
-            'description': self.description,
+            "type": self.type.value,
+            "spoiler": self.spoiler,
+            "media": self.media.to_dict(),
+            "description": self.description,
         }
         if self.id is not None:
-            base['id'] = self.id
+            base["id"] = self.id
         return base
 
     @classmethod

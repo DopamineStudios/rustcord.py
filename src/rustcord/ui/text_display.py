@@ -35,9 +35,9 @@ if TYPE_CHECKING:
 
     from .view import LayoutView
 
-V = TypeVar('V', bound='LayoutView', covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('TextDisplay',)
+__all__ = ("TextDisplay",)
 
 
 class TextDisplay(Item[V]):
@@ -56,7 +56,7 @@ class TextDisplay(Item[V]):
         The ID of this component. This must be unique across the view.
     """
 
-    __slots__ = ('content',)
+    __slots__ = ("content",)
 
     def __init__(self, content: str, *, id: Optional[int] = None) -> None:
         super().__init__()
@@ -65,11 +65,11 @@ class TextDisplay(Item[V]):
 
     def to_component_dict(self):
         base = {
-            'type': self.type.value,
-            'content': self.content,
+            "type": self.type.value,
+            "content": self.content,
         }
         if self.id is not None:
-            base['id'] = self.id
+            base["id"] = self.id
         return base
 
     @property

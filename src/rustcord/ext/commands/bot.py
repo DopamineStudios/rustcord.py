@@ -79,7 +79,13 @@ if TYPE_CHECKING:
         MaybeAwaitableFunc,
     )
     from .core import Command
-    from .hybrid import CommandCallback, ContextT, P, _HybridCommandDecoratorKwargs, _HybridGroupDecoratorKwargs
+    from .hybrid import (
+        CommandCallback,
+        ContextT,
+        P,
+        _HybridCommandDecoratorKwargs,
+        _HybridGroupDecoratorKwargs,
+    )
     from discord.client import _ClientOptions
     from discord.shard import _AutoShardedClientOptions
 
@@ -97,14 +103,14 @@ if TYPE_CHECKING:
 
 
 __all__ = (
-    'when_mentioned',
-    'when_mentioned_or',
-    'Bot',
-    'AutoShardedBot',
+    "when_mentioned",
+    "when_mentioned_or",
+    "Bot",
+    "AutoShardedBot",
 )
 
-T = TypeVar('T')
-CFT = TypeVar('CFT', bound='CoroFunc')
+T = TypeVar("T")
+CFT = TypeVar("CFT", bound="CoroFunc")
 
 _log = logging.getLogger(__name__)
 
@@ -119,7 +125,7 @@ def when_mentioned(bot: _Bot, msg: Message, /) -> List[str]:
             ``bot`` and ``msg`` parameters are now positional-only.
     """
     # bot.user will never be None when this is called
-    return [f'<@{bot.user.id}> ', f'<@!{bot.user.id}> ']  # type: ignore
+    return [f"<@{bot.user.id}> ", f"<@!{bot.user.id}> "]  # type: ignore
 
 
 def when_mentioned_or(*prefixes: str) -> Callable[[_Bot, Message], List[str]]:
@@ -162,7 +168,7 @@ def when_mentioned_or(*prefixes: str) -> Callable[[_Bot, Message], List[str]]:
 
 class _DefaultRepr:
     def __repr__(self):
-        return '<default-help-command>'
+        return "<default-help-command>"
 
 
 _default: Any = _DefaultRepr()
@@ -198,16 +204,18 @@ class BotBase(GroupMixin[None]):
         self._before_invoke: Optional[CoroFunc] = None
         self._after_invoke: Optional[CoroFunc] = None
         self._help_command: Optional[HelpCommand] = None
-        self.description: str = inspect.cleandoc(description) if description else ''
-        self.owner_id: Optional[int] = options.get('owner_id')
-        self.owner_ids: Optional[Collection[int]] = options.get('owner_ids', set())
-        self.strip_after_prefix: bool = options.get('strip_after_prefix', False)
+        self.description: str = inspect.cleandoc(description) if description else ""
+        self.owner_id: Optional[int] = options.get("owner_id")
+        self.owner_ids: Optional[Collection[int]] = options.get("owner_ids", set())
+        self.strip_after_prefix: bool = options.get("strip_after_prefix", False)
 
         if self.owner_id and self.owner_ids:
-            raise TypeError('Both owner_id and owner_ids are set.')
+            raise TypeError("Both owner_id and owner_ids are set.")
 
         if self.owner_ids and not isinstance(self.owner_ids, collections.abc.Collection):
-            raise TypeError(f'owner_ids must be a collection not {self.owner_ids.__class__.__name__}')
+            raise TypeError(
+                f"owner_ids must be a collection not {self.owner_ids.__class__.__name__}"
+            )
 
         if help_command is _default:
             self.help_command = DefaultHelpCommand()
@@ -231,12 +239,14 @@ class BotBase(GroupMixin[None]):
                 or (isinstance(prefix, collections.abc.Iterable) and len(list(prefix)) >= 1)
             )
             if trigger_warning:
-                _log.warning('Privileged message content intent is missing, commands may not work as expected.')
+                _log.warning(
+                    "Privileged message content intent is missing, commands may not work as expected."
+                )
 
     def dispatch(self, event_name: str, /, *args: Any, **kwargs: Any) -> None:
         # super() will resolve to Client
         super().dispatch(event_name, *args, **kwargs)  # type: ignore
-        ev = 'on_' + event_name
+        ev = "on_" + event_name
         for event in self.extra_events.get(ev, []):
             self._schedule_event(event, ev, *args, **kwargs)  # type: ignore
 
@@ -303,8 +313,10 @@ class BotBase(GroupMixin[None]):
         """
 
         def decorator(func: CommandCallback[Any, ContextT, P, T]):
-            kwargs.setdefault('parent', self)  # type: ignore # parent is not for the user to set
-            result = hybrid_command(name=name, *args, with_app_command=with_app_command, **kwargs)(func)  # type: ignore # name, with_app_command
+            kwargs.setdefault("parent", self)  # type: ignore # parent is not for the user to set
+            result = hybrid_command(name=name, *args, with_app_command=with_app_command, **kwargs)(
+                func
+            )  # type: ignore # name, with_app_command
             self.add_command(result)
             return result
 
@@ -327,8 +339,10 @@ class BotBase(GroupMixin[None]):
         """
 
         def decorator(func: CommandCallback[Any, ContextT, P, T]):
-            kwargs.setdefault('parent', self)  # type: ignore # parent is not for the user to set
-            result = hybrid_group(name=name, *args, with_app_command=with_app_command, **kwargs)(func)  # type: ignore # name, with_app_command
+            kwargs.setdefault("parent", self)  # type: ignore # parent is not for the user to set
+            result = hybrid_group(name=name, *args, with_app_command=with_app_command, **kwargs)(
+                func
+            )  # type: ignore # name, with_app_command
             self.add_command(result)
             return result
 
@@ -336,7 +350,9 @@ class BotBase(GroupMixin[None]):
 
     # Error handler
 
-    async def on_command_error(self, context: Context[BotT], exception: errors.CommandError, /) -> None:
+    async def on_command_error(
+        self, context: Context[BotT], exception: errors.CommandError, /
+    ) -> None:
         """|coro|
 
         The default command error handler provided by the bot.
@@ -351,7 +367,7 @@ class BotBase(GroupMixin[None]):
             ``context`` and ``exception`` parameters are now positional-only.
             Instead of writing to ``sys.stderr`` this now uses the library logger.
         """
-        if self.extra_events.get('on_command_error', None):
+        if self.extra_events.get("on_command_error", None):
             return
 
         command = context.command
@@ -362,7 +378,7 @@ class BotBase(GroupMixin[None]):
         if cog and cog.has_error_handler():
             return
 
-        _log.error('Ignoring exception in command %s', command, exc_info=exception)
+        _log.error("Ignoring exception in command %s", command, exc_info=exception)
 
     # global check registration
 
@@ -581,7 +597,7 @@ class BotBase(GroupMixin[None]):
             The coroutine passed is not actually a coroutine.
         """
         if not _iscoroutinefunction(coro):
-            raise TypeError('The pre-invoke hook must be a coroutine.')
+            raise TypeError("The pre-invoke hook must be a coroutine.")
 
         self._before_invoke = coro
         return coro
@@ -618,7 +634,7 @@ class BotBase(GroupMixin[None]):
             The coroutine passed is not actually a coroutine.
         """
         if not _iscoroutinefunction(coro):
-            raise TypeError('The post-invoke hook must be a coroutine.')
+            raise TypeError("The post-invoke hook must be a coroutine.")
 
         self._after_invoke = coro
         return coro
@@ -654,7 +670,7 @@ class BotBase(GroupMixin[None]):
         name = func.__name__ if name is MISSING else name
 
         if not _iscoroutinefunction(func):
-            raise TypeError('Listeners must be coroutines')
+            raise TypeError("Listeners must be coroutines")
 
         if name in self.extra_events:
             self.extra_events[name].append(func)
@@ -793,18 +809,20 @@ class BotBase(GroupMixin[None]):
         """
 
         if not isinstance(cog, Cog):
-            raise TypeError('cogs must derive from Cog')
+            raise TypeError("cogs must derive from Cog")
 
         cog_name = cog.__cog_name__
         existing = self.__cogs.get(cog_name)
 
         if existing is not None:
             if not override:
-                raise discord.ClientException(f'Cog named {cog_name!r} already loaded')
+                raise discord.ClientException(f"Cog named {cog_name!r} already loaded")
             await self.remove_cog(cog_name, guild=guild, guilds=guilds)
 
         if cog.__cog_app_commands_group__:
-            self.__tree.add_command(cog.__cog_app_commands_group__, override=override, guild=guild, guilds=guilds)
+            self.__tree.add_command(
+                cog.__cog_app_commands_group__, override=override, guild=guild, guilds=guilds
+            )
 
         cog = await cog._inject(self, override=override, guild=guild, guilds=guilds)
         self.__cogs[cog_name] = cog
@@ -937,7 +955,7 @@ class BotBase(GroupMixin[None]):
 
     async def _call_module_finalizers(self, lib: types.ModuleType, key: str) -> None:
         try:
-            func = getattr(lib, 'teardown')
+            func = getattr(lib, "teardown")
         except AttributeError:
             pass
         else:
@@ -964,7 +982,7 @@ class BotBase(GroupMixin[None]):
             raise errors.ExtensionFailed(key, e) from e
 
         try:
-            setup = getattr(lib, 'setup')
+            setup = getattr(lib, "setup")
         except AttributeError:
             del sys.modules[key]
             raise errors.NoEntryPointError(key)
@@ -1167,7 +1185,7 @@ class BotBase(GroupMixin[None]):
     def help_command(self, value: Optional[HelpCommand]) -> None:
         if value is not None:
             if not isinstance(value, HelpCommand):
-                raise TypeError('help_command must be a subclass of HelpCommand')
+                raise TypeError("help_command must be a subclass of HelpCommand")
             if self._help_command is not None:
                 self._help_command._remove_from_bot(self)
             self._help_command = value
@@ -1231,8 +1249,8 @@ class BotBase(GroupMixin[None]):
                     raise
 
                 raise TypeError(
-                    'command_prefix must be plain string, iterable of strings, or callable '
-                    f'returning either of these, not {ret.__class__.__name__}'
+                    "command_prefix must be plain string, iterable of strings, or callable "
+                    f"returning either of these, not {ret.__class__.__name__}"
                 )
 
         return ret
@@ -1329,15 +1347,15 @@ class BotBase(GroupMixin[None]):
             except TypeError:
                 if not isinstance(prefix, list):
                     raise TypeError(
-                        f'get_prefix must return either a string or a list of string, not {prefix.__class__.__name__}'
+                        f"get_prefix must return either a string or a list of string, not {prefix.__class__.__name__}"
                     )
 
                 # It's possible a bad command_prefix got us here.
                 for value in prefix:
                     if not isinstance(value, str):
                         raise TypeError(
-                            'Iterable command_prefix or list returned from get_prefix must '
-                            f'contain only strings, not {value.__class__.__name__}'
+                            "Iterable command_prefix or list returned from get_prefix must "
+                            f"contain only strings, not {value.__class__.__name__}"
                         )
 
                 # Getting here shouldn't happen
@@ -1369,19 +1387,19 @@ class BotBase(GroupMixin[None]):
             The invocation context to invoke.
         """
         if ctx.command is not None:
-            self.dispatch('command', ctx)
+            self.dispatch("command", ctx)
             try:
                 if await self.can_run(ctx, call_once=True):
                     await ctx.command.invoke(ctx)
                 else:
-                    raise errors.CheckFailure('The global check once functions failed.')
+                    raise errors.CheckFailure("The global check once functions failed.")
             except errors.CommandError as exc:
                 await ctx.command.dispatch_error(ctx, exc)
             else:
-                self.dispatch('command_completion', ctx)
+                self.dispatch("command_completion", ctx)
         elif ctx.invoked_with:
             exc = errors.CommandNotFound(f'Command "{ctx.invoked_with}" is not found')
-            self.dispatch('command_error', ctx, exc)
+            self.dispatch("command_error", ctx, exc)
 
     async def process_commands(self, message: Message, /) -> None:
         """|coro|

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from .types.subscription import Subscription as SubscriptionPayload
     from .user import User
 
-__all__ = ('Subscription',)
+__all__ = ("Subscription",)
 
 
 class Subscription(Hashable):
@@ -68,33 +68,35 @@ class Subscription(Hashable):
     """
 
     __slots__ = (
-        '_state',
-        'id',
-        'user_id',
-        'sku_ids',
-        'entitlement_ids',
-        'current_period_start',
-        'current_period_end',
-        'status',
-        'canceled_at',
-        'renewal_sku_ids',
+        "_state",
+        "id",
+        "user_id",
+        "sku_ids",
+        "entitlement_ids",
+        "current_period_start",
+        "current_period_end",
+        "status",
+        "canceled_at",
+        "renewal_sku_ids",
     )
 
     def __init__(self, *, state: ConnectionState, data: SubscriptionPayload):
         self._state = state
 
-        self.id: int = int(data['id'])
-        self.user_id: int = int(data['user_id'])
-        self.sku_ids: List[int] = list(map(int, data['sku_ids']))
-        self.entitlement_ids: List[int] = list(map(int, data['entitlement_ids']))
-        self.current_period_start: datetime.datetime = utils.parse_time(data['current_period_start'])
-        self.current_period_end: datetime.datetime = utils.parse_time(data['current_period_end'])
-        self.status: SubscriptionStatus = try_enum(SubscriptionStatus, data['status'])
-        self.canceled_at: Optional[datetime.datetime] = utils.parse_time(data['canceled_at'])
-        self.renewal_sku_ids: List[int] = list(map(int, data['renewal_sku_ids'] or []))
+        self.id: int = int(data["id"])
+        self.user_id: int = int(data["user_id"])
+        self.sku_ids: List[int] = list(map(int, data["sku_ids"]))
+        self.entitlement_ids: List[int] = list(map(int, data["entitlement_ids"]))
+        self.current_period_start: datetime.datetime = utils.parse_time(
+            data["current_period_start"]
+        )
+        self.current_period_end: datetime.datetime = utils.parse_time(data["current_period_end"])
+        self.status: SubscriptionStatus = try_enum(SubscriptionStatus, data["status"])
+        self.canceled_at: Optional[datetime.datetime] = utils.parse_time(data["canceled_at"])
+        self.renewal_sku_ids: List[int] = list(map(int, data["renewal_sku_ids"] or []))
 
     def __repr__(self) -> str:
-        return f'<Subscription id={self.id} user_id={self.user_id} status={self.status!r}>'
+        return f"<Subscription id={self.id} user_id={self.user_id} status={self.status!r}>"
 
     @property
     def created_at(self) -> datetime.datetime:

@@ -37,8 +37,8 @@ from .permissions import Permissions
 from .utils import MISSING, parse_time, _get_as_snowflake, _unique
 
 __all__ = (
-    'Thread',
-    'ThreadMember',
+    "Thread",
+    "ThreadMember",
 )
 
 if TYPE_CHECKING:
@@ -59,7 +59,9 @@ if TYPE_CHECKING:
     from .role import Role
     from .state import ConnectionState
 
-    ThreadChannelType = Literal[ChannelType.news_thread, ChannelType.public_thread, ChannelType.private_thread]
+    ThreadChannelType = Literal[
+        ChannelType.news_thread, ChannelType.public_thread, ChannelType.private_thread
+    ]
 
 
 class Thread(Messageable, Hashable):
@@ -136,29 +138,29 @@ class Thread(Messageable, Hashable):
     """
 
     __slots__ = (
-        'name',
-        'id',
-        'guild',
-        '_type',
-        '_state',
-        '_members',
-        'owner_id',
-        'parent_id',
-        'last_message_id',
-        'message_count',
-        'member_count',
-        'slowmode_delay',
-        'me',
-        'locked',
-        'archived',
-        'invitable',
-        'archiver_id',
-        'auto_archive_duration',
-        'archive_timestamp',
-        'total_message_sent',
-        '_created_at',
-        '_flags',
-        '_applied_tags',
+        "name",
+        "id",
+        "guild",
+        "_type",
+        "_state",
+        "_members",
+        "owner_id",
+        "parent_id",
+        "last_message_id",
+        "message_count",
+        "member_count",
+        "slowmode_delay",
+        "me",
+        "locked",
+        "archived",
+        "invitable",
+        "archiver_id",
+        "auto_archive_duration",
+        "archive_timestamp",
+        "total_message_sent",
+        "_created_at",
+        "_flags",
+        "_applied_tags",
     )
 
     def __init__(self, *, guild: Guild, state: ConnectionState, data: ThreadPayload) -> None:
@@ -172,58 +174,62 @@ class Thread(Messageable, Hashable):
 
     def __repr__(self) -> str:
         return (
-            f'<Thread id={self.id!r} name={self.name!r} parent={self.parent}'
-            f' owner_id={self.owner_id!r} locked={self.locked} archived={self.archived}>'
+            f"<Thread id={self.id!r} name={self.name!r} parent={self.parent}"
+            f" owner_id={self.owner_id!r} locked={self.locked} archived={self.archived}>"
         )
 
     def __str__(self) -> str:
         return self.name
 
     def _from_data(self, data: ThreadPayload):
-        self.id: int = int(data['id'])
-        self.parent_id: int = int(data['parent_id'])
-        self.owner_id: int = int(data['owner_id'])
-        self.name: str = data['name']
-        self._type: ThreadChannelType = try_enum(ChannelType, data['type'])  # type: ignore
-        self.last_message_id: Optional[int] = _get_as_snowflake(data, 'last_message_id')
-        self.slowmode_delay: int = data.get('rate_limit_per_user', 0)
-        self.message_count: int = data['message_count']
-        self.member_count: int = data['member_count']
-        self.total_message_sent: int = data.get('total_message_sent', 0)
-        self._flags: int = data.get('flags', 0)
+        self.id: int = int(data["id"])
+        self.parent_id: int = int(data["parent_id"])
+        self.owner_id: int = int(data["owner_id"])
+        self.name: str = data["name"]
+        self._type: ThreadChannelType = try_enum(ChannelType, data["type"])  # type: ignore
+        self.last_message_id: Optional[int] = _get_as_snowflake(data, "last_message_id")
+        self.slowmode_delay: int = data.get("rate_limit_per_user", 0)
+        self.message_count: int = data["message_count"]
+        self.member_count: int = data["member_count"]
+        self.total_message_sent: int = data.get("total_message_sent", 0)
+        self._flags: int = data.get("flags", 0)
         # SnowflakeList is sorted, but this would not be proper for applied tags, where order actually matters.
-        self._applied_tags: array.array[int] = array.array('Q', map(int, data.get('applied_tags', [])))
-        self._unroll_metadata(data['thread_metadata'])
+        self._applied_tags: array.array[int] = array.array(
+            "Q", map(int, data.get("applied_tags", []))
+        )
+        self._unroll_metadata(data["thread_metadata"])
 
         self.me: Optional[ThreadMember]
         try:
-            member = data['member']  # pyright: ignore[reportTypedDictNotRequiredAccess]
+            member = data["member"]  # pyright: ignore[reportTypedDictNotRequiredAccess]
         except KeyError:
             self.me = None
         else:
             self.me = ThreadMember(self, member)
 
     def _unroll_metadata(self, data: ThreadMetadata):
-        self.archived: bool = data['archived']
-        self.archiver_id: Optional[int] = _get_as_snowflake(data, 'archiver_id')
-        self.auto_archive_duration: int = data['auto_archive_duration']
-        self.archive_timestamp: datetime = parse_time(data['archive_timestamp'])
-        self.locked: bool = data.get('locked', False)
-        self.invitable: bool = data.get('invitable', True)
-        self._created_at: Optional[datetime] = parse_time(data.get('create_timestamp'))
+        self.archived: bool = data["archived"]
+        self.archiver_id: Optional[int] = _get_as_snowflake(data, "archiver_id")
+        self.auto_archive_duration: int = data["auto_archive_duration"]
+        self.archive_timestamp: datetime = parse_time(data["archive_timestamp"])
+        self.locked: bool = data.get("locked", False)
+        self.invitable: bool = data.get("invitable", True)
+        self._created_at: Optional[datetime] = parse_time(data.get("create_timestamp"))
 
     def _update(self, data: ThreadPayload) -> None:
         try:
-            self.name = data['name']
+            self.name = data["name"]
         except KeyError:
             pass
 
-        self.slowmode_delay = data.get('rate_limit_per_user', 0)
-        self._flags: int = data.get('flags', 0)
-        self._applied_tags: array.array[int] = array.array('Q', map(int, data.get('applied_tags', [])))
+        self.slowmode_delay = data.get("rate_limit_per_user", 0)
+        self._flags: int = data.get("flags", 0)
+        self._applied_tags: array.array[int] = array.array(
+            "Q", map(int, data.get("applied_tags", []))
+        )
 
         try:
-            self._unroll_metadata(data['thread_metadata'])
+            self._unroll_metadata(data["thread_metadata"])
         except KeyError:
             pass
 
@@ -250,7 +256,7 @@ class Thread(Messageable, Hashable):
     @property
     def mention(self) -> str:
         """:class:`str`: The string that allows you to mention the thread."""
-        return f'<#{self.id}>'
+        return f"<#{self.id}>"
 
     @property
     def jump_url(self) -> str:
@@ -258,7 +264,7 @@ class Thread(Messageable, Hashable):
 
         .. versionadded:: 2.0
         """
-        return f'https://discord.com/channels/{self.guild.id}/{self.id}'
+        return f"https://discord.com/channels/{self.guild.id}/{self.id}"
 
     @property
     def members(self) -> List[ThreadMember]:
@@ -341,7 +347,7 @@ class Thread(Messageable, Hashable):
 
         parent = self.parent
         if parent is None:
-            raise ClientException('Parent channel not found')
+            raise ClientException("Parent channel not found")
         return parent.category
 
     @property
@@ -361,7 +367,7 @@ class Thread(Messageable, Hashable):
 
         parent = self.parent
         if parent is None:
-            raise ClientException('Parent channel not found')
+            raise ClientException("Parent channel not found")
         return parent.category_id
 
     @property
@@ -427,7 +433,7 @@ class Thread(Messageable, Hashable):
 
         parent = self.parent
         if parent is None:
-            raise ClientException('Parent channel not found')
+            raise ClientException("Parent channel not found")
 
         base = GuildChannel.permissions_for(parent, obj)
 
@@ -446,7 +452,9 @@ class Thread(Messageable, Hashable):
 
         return base
 
-    async def delete_messages(self, messages: Iterable[Snowflake], /, *, reason: Optional[str] = None) -> None:
+    async def delete_messages(
+        self, messages: Iterable[Snowflake], /, *, reason: Optional[str] = None
+    ) -> None:
         """|coro|
 
         Deletes a list of messages. This is similar to :meth:`Message.delete`
@@ -492,7 +500,7 @@ class Thread(Messageable, Hashable):
             return
 
         if len(messages) > 100:
-            raise ClientException('Can only bulk delete messages up to 100 messages')
+            raise ClientException("Can only bulk delete messages up to 100 messages")
 
         message_ids: SnowflakeList = [m.id for m in messages]
         await self._state.http.delete_messages(self.id, message_ids, reason=reason)
@@ -643,23 +651,23 @@ class Thread(Messageable, Hashable):
         """
         payload = {}
         if name is not MISSING:
-            payload['name'] = str(name)
+            payload["name"] = str(name)
         if archived is not MISSING:
-            payload['archived'] = archived
+            payload["archived"] = archived
         if auto_archive_duration is not MISSING:
-            payload['auto_archive_duration'] = auto_archive_duration
+            payload["auto_archive_duration"] = auto_archive_duration
         if locked is not MISSING:
-            payload['locked'] = locked
+            payload["locked"] = locked
         if invitable is not MISSING:
-            payload['invitable'] = invitable
+            payload["invitable"] = invitable
         if slowmode_delay is not MISSING:
-            payload['rate_limit_per_user'] = slowmode_delay
+            payload["rate_limit_per_user"] = slowmode_delay
         if pinned is not MISSING:
             flags = self.flags
             flags.pinned = pinned
-            payload['flags'] = flags.value
+            payload["flags"] = flags.value
         if applied_tags is not MISSING:
-            payload['applied_tags'] = [str(tag.id) for tag in applied_tags]
+            payload["applied_tags"] = [str(tag.id) for tag in applied_tags]
 
         data = await self._state.http.edit_channel(self.id, **payload, reason=reason)
         # The data payload will always be a Thread payload
@@ -701,7 +709,9 @@ class Thread(Messageable, Hashable):
         applied_tags = [str(tag) for tag in self._applied_tags]
         applied_tags.extend(str(tag.id) for tag in tags)
 
-        await self._state.http.edit_channel(self.id, applied_tags=_unique(applied_tags), reason=reason)
+        await self._state.http.edit_channel(
+            self.id, applied_tags=_unique(applied_tags), reason=reason
+        )
 
     async def remove_tags(self, *tags: Snowflake, reason: Optional[str] = None) -> None:
         r"""|coro|
@@ -737,7 +747,9 @@ class Thread(Messageable, Hashable):
         for tag in tags:
             applied_tags.pop(str(tag.id), None)
 
-        await self._state.http.edit_channel(self.id, applied_tags=list(applied_tags.keys()), reason=reason)
+        await self._state.http.edit_channel(
+            self.id, applied_tags=list(applied_tags.keys()), reason=reason
+        )
 
     async def join(self) -> None:
         """|coro|
@@ -943,12 +955,12 @@ class ThreadMember(Hashable):
     """
 
     __slots__ = (
-        'id',
-        'thread_id',
-        'joined_at',
-        'flags',
-        '_state',
-        'parent',
+        "id",
+        "thread_id",
+        "joined_at",
+        "flags",
+        "_state",
+        "parent",
     )
 
     def __init__(self, parent: Thread, data: ThreadMemberPayload) -> None:
@@ -957,23 +969,25 @@ class ThreadMember(Hashable):
         self._from_data(data)
 
     def __repr__(self) -> str:
-        return f'<ThreadMember id={self.id} thread_id={self.thread_id} joined_at={self.joined_at!r}>'
+        return (
+            f"<ThreadMember id={self.id} thread_id={self.thread_id} joined_at={self.joined_at!r}>"
+        )
 
     def _from_data(self, data: ThreadMemberPayload) -> None:
         self.id: int
         try:
-            self.id = int(data['user_id'])
+            self.id = int(data["user_id"])
         except KeyError:
             self.id = self._state.self_id  # type: ignore
 
         self.thread_id: int
         try:
-            self.thread_id = int(data['id'])
+            self.thread_id = int(data["id"])
         except KeyError:
             self.thread_id = self.parent.id
 
-        self.joined_at: datetime = parse_time(data['join_timestamp'])
-        self.flags: int = data['flags']
+        self.joined_at: datetime = parse_time(data["join_timestamp"])
+        self.flags: int = data["flags"]
 
     @property
     def thread(self) -> Thread:

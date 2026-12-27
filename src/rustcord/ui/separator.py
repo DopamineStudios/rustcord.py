@@ -35,9 +35,9 @@ if TYPE_CHECKING:
 
     from .view import LayoutView
 
-V = TypeVar('V', bound='LayoutView', covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('Separator',)
+__all__ = ("Separator",)
 
 
 class Separator(Item[V]):
@@ -58,11 +58,11 @@ class Separator(Item[V]):
         The ID of this component. This must be unique across the view.
     """
 
-    __slots__ = ('_underlying',)
+    __slots__ = ("_underlying",)
     __item_repr_attributes__ = (
-        'visible',
-        'spacing',
-        'id',
+        "visible",
+        "spacing",
+        "id",
     )
 
     def __init__(

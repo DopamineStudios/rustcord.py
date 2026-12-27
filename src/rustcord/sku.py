@@ -45,8 +45,8 @@ if TYPE_CHECKING:
     from .user import User
 
 __all__ = (
-    'SKU',
-    'Entitlement',
+    "SKU",
+    "Entitlement",
 )
 
 
@@ -70,26 +70,26 @@ class SKU:
     """
 
     __slots__ = (
-        '_state',
-        'id',
-        'type',
-        'application_id',
-        'name',
-        'slug',
-        '_flags',
+        "_state",
+        "id",
+        "type",
+        "application_id",
+        "name",
+        "slug",
+        "_flags",
     )
 
     def __init__(self, *, state: ConnectionState, data: SKUPayload):
         self._state: ConnectionState = state
-        self.id: int = int(data['id'])
-        self.type: SKUType = try_enum(SKUType, data['type'])
-        self.application_id: int = int(data['application_id'])
-        self.name: str = data['name']
-        self.slug: str = data['slug']
-        self._flags: int = data['flags']
+        self.id: int = int(data["id"])
+        self.type: SKUType = try_enum(SKUType, data["type"])
+        self.application_id: int = int(data["application_id"])
+        self.name: str = data["name"]
+        self.slug: str = data["slug"]
+        self._flags: int = data["flags"]
 
     def __repr__(self) -> str:
-        return f'<SKU id={self.id} name={self.name!r} slug={self.slug!r}>'
+        return f"<SKU id={self.id} name={self.name!r} slug={self.slug!r}>"
 
     @property
     def flags(self) -> SKUFlags:
@@ -186,12 +186,14 @@ class SKU:
         """
 
         if before is not None and after is not None:
-            raise TypeError('subscriptions pagination does not support both before and after')
+            raise TypeError("subscriptions pagination does not support both before and after")
 
         # This endpoint paginates in ascending order.
         endpoint = self._state.http.list_sku_subscriptions
 
-        async def _before_strategy(retrieve: int, before: Optional[Snowflake], limit: Optional[int]):
+        async def _before_strategy(
+            retrieve: int, before: Optional[Snowflake], limit: Optional[int]
+        ):
             before_id = before.id if before else None
             data = await endpoint(self.id, before=before_id, limit=retrieve, user_id=user.id)
 
@@ -199,7 +201,7 @@ class SKU:
                 if limit is not None:
                     limit -= len(data)
 
-                before = Object(id=int(data[0]['id']))
+                before = Object(id=int(data[0]["id"]))
 
             return data, before, limit
 
@@ -216,7 +218,7 @@ class SKU:
                 if limit is not None:
                     limit -= len(data)
 
-                after = Object(id=int(data[-1]['id']))
+                after = Object(id=int(data[-1]["id"]))
 
             return data, after, limit
 
@@ -275,34 +277,34 @@ class Entitlement:
     """
 
     __slots__ = (
-        '_state',
-        'id',
-        'sku_id',
-        'application_id',
-        'user_id',
-        'type',
-        'deleted',
-        'starts_at',
-        'ends_at',
-        'guild_id',
-        'consumed',
+        "_state",
+        "id",
+        "sku_id",
+        "application_id",
+        "user_id",
+        "type",
+        "deleted",
+        "starts_at",
+        "ends_at",
+        "guild_id",
+        "consumed",
     )
 
     def __init__(self, state: ConnectionState, data: EntitlementPayload):
         self._state: ConnectionState = state
-        self.id: int = int(data['id'])
-        self.sku_id: int = int(data['sku_id'])
-        self.application_id: int = int(data['application_id'])
-        self.user_id: Optional[int] = utils._get_as_snowflake(data, 'user_id')
-        self.type: EntitlementType = try_enum(EntitlementType, data['type'])
-        self.deleted: bool = data['deleted']
-        self.starts_at: Optional[datetime] = utils.parse_time(data.get('starts_at', None))
-        self.ends_at: Optional[datetime] = utils.parse_time(data.get('ends_at', None))
-        self.guild_id: Optional[int] = utils._get_as_snowflake(data, 'guild_id')
-        self.consumed: bool = data.get('consumed', False)
+        self.id: int = int(data["id"])
+        self.sku_id: int = int(data["sku_id"])
+        self.application_id: int = int(data["application_id"])
+        self.user_id: Optional[int] = utils._get_as_snowflake(data, "user_id")
+        self.type: EntitlementType = try_enum(EntitlementType, data["type"])
+        self.deleted: bool = data["deleted"]
+        self.starts_at: Optional[datetime] = utils.parse_time(data.get("starts_at", None))
+        self.ends_at: Optional[datetime] = utils.parse_time(data.get("ends_at", None))
+        self.guild_id: Optional[int] = utils._get_as_snowflake(data, "guild_id")
+        self.consumed: bool = data.get("consumed", False)
 
     def __repr__(self) -> str:
-        return f'<Entitlement id={self.id} type={self.type!r} user_id={self.user_id}>'
+        return f"<Entitlement id={self.id} type={self.type!r} user_id={self.user_id}>"
 
     @property
     def user(self) -> Optional[User]:

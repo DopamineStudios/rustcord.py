@@ -41,9 +41,9 @@ if TYPE_CHECKING:
 
     from .view import LayoutView
 
-V = TypeVar('V', bound='LayoutView', covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('MediaGallery',)
+__all__ = ("MediaGallery",)
 
 
 class MediaGallery(Item[V]):
@@ -64,8 +64,8 @@ class MediaGallery(Item[V]):
     """
 
     __item_repr_attributes__ = (
-        'items',
-        'id',
+        "items",
+        "id",
     )
 
     def __init__(
@@ -81,7 +81,7 @@ class MediaGallery(Item[V]):
         )
 
     def __repr__(self) -> str:
-        return f'<{self.__class__.__name__} items={len(self._underlying.items)}>'
+        return f"<{self.__class__.__name__} items={len(self._underlying.items)}>"
 
     @property
     def items(self) -> List[MediaGalleryItem]:
@@ -91,7 +91,7 @@ class MediaGallery(Item[V]):
     @items.setter
     def items(self, value: List[MediaGalleryItem]) -> None:
         if len(value) > 10:
-            raise ValueError('media gallery only accepts up to 10 items')
+            raise ValueError("media gallery only accepts up to 10 items")
 
         self._underlying.items = value
 
@@ -141,7 +141,7 @@ class MediaGallery(Item[V]):
         """
 
         if len(self._underlying.items) >= 10:
-            raise ValueError('maximum number of items has been exceeded')
+            raise ValueError("maximum number of items has been exceeded")
 
         item = MediaGalleryItem(media, description=description, spoiler=spoiler)
         self._underlying.items.append(item)
@@ -167,10 +167,10 @@ class MediaGallery(Item[V]):
         """
 
         if len(self._underlying.items) >= 10:
-            raise ValueError('maximum number of items has been exceeded')
+            raise ValueError("maximum number of items has been exceeded")
 
         if not isinstance(item, MediaGalleryItem):
-            raise TypeError(f'expected MediaGalleryItem, not {item.__class__.__name__!r}')
+            raise TypeError(f"expected MediaGalleryItem, not {item.__class__.__name__!r}")
 
         self._underlying.items.append(item)
         return self
@@ -209,7 +209,7 @@ class MediaGallery(Item[V]):
         """
 
         if len(self._underlying.items) >= 10:
-            raise ValueError('maximum number of items has been exceeded')
+            raise ValueError("maximum number of items has been exceeded")
 
         item = MediaGalleryItem(
             media,

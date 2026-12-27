@@ -37,7 +37,9 @@ if TYPE_CHECKING:
 
     from ..message import Attachment
     from ..interactions import Interaction
-    from ..types.interactions import ModalSubmitTextInputInteractionData as ModalSubmitFileUploadInteractionDataPayload
+    from ..types.interactions import (
+        ModalSubmitTextInputInteractionData as ModalSubmitFileUploadInteractionDataPayload,
+    )
     from ..types.components import FileUploadComponent as FileUploadComponentPayload
     from .view import BaseView
     from ..app_commands.namespace import ResolveKey
@@ -49,7 +51,7 @@ __all__ = (
 )
 # fmt: on
 
-V = TypeVar('V', bound='BaseView', covariant=True)
+V = TypeVar("V", bound="BaseView", covariant=True)
 
 
 class FileUpload(Item[V]):
@@ -75,11 +77,11 @@ class FileUpload(Item[V]):
     """
 
     __item_repr_attributes__: Tuple[str, ...] = (
-        'id',
-        'custom_id',
-        'max_values',
-        'min_values',
-        'required',
+        "id",
+        "custom_id",
+        "max_values",
+        "min_values",
+        "required",
     )
 
     def __init__(
@@ -95,7 +97,7 @@ class FileUpload(Item[V]):
         self._provided_custom_id = custom_id is not MISSING
         custom_id = os.urandom(16).hex() if custom_id is MISSING else custom_id
         if not isinstance(custom_id, str):
-            raise TypeError(f'expected custom_id to be str not {custom_id.__class__.__name__}')
+            raise TypeError(f"expected custom_id to be str not {custom_id.__class__.__name__}")
 
         self._underlying: FileUploadComponent = FileUploadComponent._raw_construct(
             id=id,
@@ -133,7 +135,7 @@ class FileUpload(Item[V]):
     @custom_id.setter
     def custom_id(self, value: str) -> None:
         if not isinstance(value, str):
-            raise TypeError('custom_id must be a str')
+            raise TypeError("custom_id must be a str")
 
         self._underlying.custom_id = value
         self._provided_custom_id = True
@@ -176,9 +178,12 @@ class FileUpload(Item[V]):
         self._underlying = component
 
     def _handle_submit(
-        self, interaction: Interaction, data: ModalSubmitFileUploadInteractionDataPayload, resolved: Dict[ResolveKey, Any]
+        self,
+        interaction: Interaction,
+        data: ModalSubmitFileUploadInteractionDataPayload,
+        resolved: Dict[ResolveKey, Any],
     ) -> None:
-        self._values = [v for k, v in resolved.items() if k.id in data.get('values', [])]
+        self._values = [v for k, v in resolved.items() if k.id in data.get("values", [])]
 
     @classmethod
     def from_component(cls, component: FileUploadComponent) -> Self:

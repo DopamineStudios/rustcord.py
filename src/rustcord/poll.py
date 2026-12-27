@@ -56,9 +56,9 @@ if TYPE_CHECKING:
 
 
 __all__ = (
-    'Poll',
-    'PollAnswer',
-    'PollMedia',
+    "Poll",
+    "PollAnswer",
+    "PollMedia",
 )
 
 MISSING = utils.MISSING
@@ -78,30 +78,32 @@ class PollMedia:
         The attached emoji for this media. This is only valid for poll answers.
     """
 
-    __slots__ = ('text', 'emoji')
+    __slots__ = ("text", "emoji")
 
     def __init__(self, /, text: str, emoji: Optional[PollMediaEmoji] = None) -> None:
         self.text: str = text
-        self.emoji: Optional[Union[PartialEmoji, Emoji]] = PartialEmoji.from_str(emoji) if isinstance(emoji, str) else emoji
+        self.emoji: Optional[Union[PartialEmoji, Emoji]] = (
+            PartialEmoji.from_str(emoji) if isinstance(emoji, str) else emoji
+        )
 
     def __repr__(self) -> str:
-        return f'<PollMedia text={self.text!r} emoji={self.emoji!r}>'
+        return f"<PollMedia text={self.text!r} emoji={self.emoji!r}>"
 
     def to_dict(self) -> PollMediaPayload:
-        payload: PollMediaPayload = {'text': self.text}
+        payload: PollMediaPayload = {"text": self.text}
 
         if self.emoji is not None:
-            payload['emoji'] = self.emoji._to_partial().to_dict()
+            payload["emoji"] = self.emoji._to_partial().to_dict()
 
         return payload
 
     @classmethod
     def from_dict(cls, *, data: PollMediaPayload) -> Self:
-        emoji = data.get('emoji')
+        emoji = data.get("emoji")
 
         if emoji:
-            return cls(text=data['text'], emoji=PartialEmoji.from_dict(emoji))
-        return cls(text=data['text'])
+            return cls(text=data["text"], emoji=PartialEmoji.from_dict(emoji))
+        return cls(text=data["text"])
 
 
 class PollAnswer:
@@ -126,14 +128,14 @@ class PollAnswer:
     """
 
     __slots__ = (
-        'media',
-        'id',
-        '_state',
-        '_message',
-        '_vote_count',
-        'self_voted',
-        '_poll',
-        '_victor',
+        "media",
+        "id",
+        "_state",
+        "_message",
+        "_vote_count",
+        "self_voted",
+        "_poll",
+        "_victor",
     )
 
     def __init__(
@@ -143,8 +145,8 @@ class PollAnswer:
         poll: Poll,
         data: PollAnswerWithIDPayload,
     ) -> None:
-        self.media: PollMedia = PollMedia.from_dict(data=data['poll_media'])
-        self.id: int = int(data['answer_id'])
+        self.media: PollMedia = PollMedia.from_dict(data=data["poll_media"])
+        self.id: int = int(data["answer_id"])
         self._message: Optional[Message] = message
         self._state: Optional[ConnectionState] = message._state if message else None
         self._vote_count: int = 0
@@ -160,14 +162,14 @@ class PollAnswer:
         self.self_voted = self_voted
 
     def _update_with_results(self, payload: PollAnswerCountPayload) -> None:
-        self._vote_count = int(payload['count'])
-        self.self_voted = payload['me_voted']
+        self._vote_count = int(payload["count"])
+        self.self_voted = payload["me_voted"]
 
     def __str__(self) -> str:
         return self.media.text
 
     def __repr__(self) -> str:
-        return f'<PollAnswer id={self.id} media={self.media!r}>'
+        return f"<PollAnswer id={self.id} media={self.media!r}>"
 
     @classmethod
     def from_params(
@@ -179,14 +181,14 @@ class PollAnswer:
         poll: Poll,
         message: Optional[Message],
     ) -> Self:
-        poll_media: PollMediaPayload = {'text': text}
+        poll_media: PollMediaPayload = {"text": text}
         if emoji is not None:
             emoji = PartialEmoji.from_str(emoji) if isinstance(emoji, str) else emoji._to_partial()
             emoji_data = emoji.to_dict()
             # No need to remove animated key as it will be ignored
-            poll_media['emoji'] = emoji_data
+            poll_media["emoji"] = emoji_data
 
-        payload: PollAnswerWithIDPayload = {'answer_id': id, 'poll_media': poll_media}
+        payload: PollAnswerWithIDPayload = {"answer_id": id, "poll_media": poll_media}
 
         return cls(data=payload, message=message, poll=poll)
 
@@ -217,7 +219,7 @@ class PollAnswer:
 
     def _to_dict(self) -> PollAnswerPayload:
         return {
-            'poll_media': self.media.to_dict(),
+            "poll_media": self.media.to_dict(),
         }
 
     @property
@@ -280,7 +282,7 @@ class PollAnswer:
         """
 
         if not self._message or not self._state:  # Make type checker happy
-            raise ClientException('You cannot fetch users to a poll not sent with a message')
+            raise ClientException("You cannot fetch users to a poll not sent with a message")
 
         if limit is None:
             if not self._message.poll:
@@ -299,14 +301,14 @@ class PollAnswer:
             data = await state.http.get_poll_answer_voters(
                 message.channel.id, message.id, self.id, after=after_id, limit=retrieve
             )
-            users = data['users']
+            users = data["users"]
 
             if len(users) == 0:
                 # No more voters to fetch, terminate loop
                 break
 
             limit -= len(users)
-            after = Object(id=int(users[-1]['id']))
+            after = Object(id=int(users[-1]["id"]))
 
             if not guild or isinstance(guild, Object):
                 for raw_user in reversed(users):
@@ -314,7 +316,7 @@ class PollAnswer:
                 continue
 
             for raw_member in reversed(users):
-                member_id = int(raw_member['id'])
+                member_id = int(raw_member["id"])
                 member = guild.get_member(member_id)
 
                 yield member or User(state=self._state, data=raw_member)
@@ -348,17 +350,17 @@ class Poll:
     """
 
     __slots__ = (
-        'multiple',
-        '_answers',
-        'duration',
-        'layout_type',
-        '_question_media',
-        '_message',
-        '_expiry',
-        '_finalized',
-        '_state',
-        '_total_votes',
-        '_victor_answer_id',
+        "multiple",
+        "_answers",
+        "duration",
+        "layout_type",
+        "_question_media",
+        "_message",
+        "_expiry",
+        "_finalized",
+        "_state",
+        "_total_votes",
+        "_victor_answer_id",
     )
 
     def __init__(
@@ -369,7 +371,9 @@ class Poll:
         multiple: bool = False,
         layout_type: PollLayoutType = PollLayoutType.default,
     ) -> None:
-        self._question_media: PollMedia = PollMedia(text=question, emoji=None) if isinstance(question, str) else question
+        self._question_media: PollMedia = (
+            PollMedia(text=question, emoji=None) if isinstance(question, str) else question
+        )
         self._answers: Dict[int, PollAnswer] = {}
         self.duration: datetime.timedelta = duration
 
@@ -405,19 +409,19 @@ class Poll:
         result_embed = message.embeds[0]  # Will always have 1 embed
         fields: Dict[str, str] = {field.name: field.value for field in result_embed.fields}  # type: ignore
 
-        total_votes = fields.get('total_votes')
+        total_votes = fields.get("total_votes")
 
         if total_votes is not None:
             self._total_votes = int(total_votes)
 
-        victor_answer = fields.get('victor_answer_id')
+        victor_answer = fields.get("victor_answer_id")
 
         if victor_answer is None:
             return  # Can't do anything else without the victor answer
 
         self._victor_answer_id = int(victor_answer)
 
-        victor_answer_votes = fields['victor_answer_votes']
+        victor_answer_votes = fields["victor_answer_votes"]
 
         answer = self._answers[self._victor_answer_id]
         answer._victor = True
@@ -425,10 +429,10 @@ class Poll:
         self._answers[answer.id] = answer  # Ensure update
 
     def _update_results(self, data: PollResultPayload) -> None:
-        self._finalized = data['is_finalized']
+        self._finalized = data["is_finalized"]
 
-        for count in data['answer_counts']:
-            answer = self.get_answer(int(count['id']))
+        for count in data["answer_counts"]:
+            answer = self.get_answer(int(count["id"]))
             if not answer:
                 continue
 
@@ -443,13 +447,15 @@ class Poll:
 
     @classmethod
     def _from_data(cls, *, data: PollPayload, message: Message, state: ConnectionState) -> Self:
-        multiselect = data.get('allow_multiselect', False)
-        layout_type = try_enum(PollLayoutType, data.get('layout_type', 1))
-        question_data = data.get('question')
-        question = question_data.get('text')
-        expiry = utils.parse_time(data['expiry'])  # If obtained via API, then expiry is set.
+        multiselect = data.get("allow_multiselect", False)
+        layout_type = try_enum(PollLayoutType, data.get("layout_type", 1))
+        question_data = data.get("question")
+        question = question_data.get("text")
+        expiry = utils.parse_time(data["expiry"])  # If obtained via API, then expiry is set.
         # expiry - message.created_at may be a few nanos away from the actual duration
-        duration = datetime.timedelta(hours=round((expiry - message.created_at).total_seconds() / 3600))
+        duration = datetime.timedelta(
+            hours=round((expiry - message.created_at).total_seconds() / 3600)
+        )
         # self.created_at = message.created_at
 
         self = cls(
@@ -459,14 +465,15 @@ class Poll:
             question=question,
         )
         self._answers = {
-            int(answer['answer_id']): PollAnswer(data=answer, message=message, poll=self) for answer in data['answers']
+            int(answer["answer_id"]): PollAnswer(data=answer, message=message, poll=self)
+            for answer in data["answers"]
         }
         self._message = message
         self._state = state
         self._expiry = expiry
 
         try:
-            self._update_results(data['results'])
+            self._update_results(data["results"])
         except KeyError:
             pass
 
@@ -474,11 +481,11 @@ class Poll:
 
     def _to_dict(self) -> PollCreatePayload:
         data: PollCreatePayload = {
-            'allow_multiselect': self.multiple,
-            'question': self._question_media.to_dict(),
-            'duration': self.duration.total_seconds() / 3600,
-            'layout_type': self.layout_type.value,
-            'answers': [answer._to_dict() for answer in self.answers],
+            "allow_multiselect": self.multiple,
+            "question": self._question_media.to_dict(),
+            "duration": self.duration.total_seconds() / 3600,
+            "layout_type": self.layout_type.value,
+            "answers": [answer._to_dict() for answer in self.answers],
         }
         return data
 
@@ -619,9 +626,11 @@ class Poll:
         """
 
         if self._message:
-            raise ClientException('Cannot append answers to a poll that is active')
+            raise ClientException("Cannot append answers to a poll that is active")
 
-        answer = PollAnswer.from_params(id=len(self.answers) + 1, text=text, emoji=emoji, message=self._message, poll=self)
+        answer = PollAnswer.from_params(
+            id=len(self.answers) + 1, text=text, emoji=emoji, message=self._message, poll=self
+        )
         self._answers[answer.id] = answer
         return self
 
@@ -664,7 +673,7 @@ class Poll:
         """
 
         if not self._message or not self._state:  # Make type checker happy
-            raise ClientException('This poll has no attached message.')
+            raise ClientException("This poll has no attached message.")
 
         message = await self._message.end_poll()
         self._update(message)

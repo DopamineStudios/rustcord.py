@@ -24,7 +24,18 @@ DEALINGS IN THE SOFTWARE.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Generator, List, Literal, Optional, TypeVar, Union, ClassVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    Generator,
+    List,
+    Literal,
+    Optional,
+    TypeVar,
+    Union,
+    ClassVar,
+)
 
 from .item import Item
 from .text_display import TextDisplay
@@ -38,9 +49,9 @@ if TYPE_CHECKING:
     from .dynamic import DynamicItem
     from ..components import SectionComponent
 
-V = TypeVar('V', bound='LayoutView', covariant=True)
+V = TypeVar("V", bound="LayoutView", covariant=True)
 
-__all__ = ('Section',)
+__all__ = ("Section",)
 
 
 class Section(Item[V]):
@@ -61,14 +72,14 @@ class Section(Item[V]):
     """
 
     __item_repr_attributes__ = (
-        'accessory',
-        'id',
+        "accessory",
+        "id",
     )
     __discord_ui_section__: ClassVar[bool] = True
 
     __slots__ = (
-        '_children',
-        '_accessory',
+        "_children",
+        "_accessory",
     )
 
     def __init__(
@@ -87,7 +98,7 @@ class Section(Item[V]):
         self.id = id
 
     def __repr__(self) -> str:
-        return f'<{self.__class__.__name__} children={len(self._children)} accessory={self._accessory!r}>'
+        return f"<{self.__class__.__name__} children={len(self._children)} accessory={self._accessory!r}>"
 
     @property
     def type(self) -> Literal[ComponentType.section]:
@@ -115,7 +126,7 @@ class Section(Item[V]):
     @accessory.setter
     def accessory(self, value: Item[V]) -> None:
         if not isinstance(value, Item):
-            raise TypeError(f'Expected an Item, got {value.__class__.__name__!r} instead')
+            raise TypeError(f"Expected an Item, got {value.__class__.__name__!r} instead")
 
         value._update_view(self.view)
         value._parent = self
@@ -125,7 +136,10 @@ class Section(Item[V]):
         return True
 
     def _swap_item(self, base: Item, new: DynamicItem, custom_id: str) -> None:
-        if self.accessory.is_dispatchable() and getattr(self.accessory, 'custom_id', None) == custom_id:
+        if (
+            self.accessory.is_dispatchable()
+            and getattr(self.accessory, "custom_id", None) == custom_id
+        ):
             self.accessory = new  # type: ignore
 
     def walk_children(self) -> Generator[Item[V], None, None]:
@@ -178,10 +192,10 @@ class Section(Item[V]):
         """
 
         if len(self._children) >= 3:
-            raise ValueError('maximum number of children exceeded (3)')
+            raise ValueError("maximum number of children exceeded (3)")
 
         if not isinstance(item, (Item, str)):
-            raise TypeError(f'expected Item or str not {item.__class__.__name__}')
+            raise TypeError(f"expected Item or str not {item.__class__.__name__}")
 
         if self._view:
             self._view._add_count(1)
@@ -243,7 +257,9 @@ class Section(Item[V]):
         chaining.
         """
         if self._view:
-            self._view._add_count(-len(self._children))  # we don't count the accessory because it is required
+            self._view._add_count(
+                -len(self._children)
+            )  # we don't count the accessory because it is required
 
         for item in self._children:
             item._detach_view()
@@ -270,10 +286,10 @@ class Section(Item[V]):
 
     def to_component_dict(self) -> Dict[str, Any]:
         data = {
-            'type': self.type.value,
-            'components': self.to_components(),
-            'accessory': self.accessory.to_component_dict(),
+            "type": self.type.value,
+            "components": self.to_components(),
+            "accessory": self.accessory.to_component_dict(),
         }
         if self.id is not None:
-            data['id'] = self.id
+            data["id"] = self.id
         return data

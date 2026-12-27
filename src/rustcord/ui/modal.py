@@ -136,8 +136,8 @@ class Modal(BaseView):
         timeout: Optional[float] = None,
         custom_id: str = MISSING,
     ) -> None:
-        if title is MISSING and getattr(self, 'title', MISSING) is MISSING:
-            raise ValueError('Modal must have a title')
+        if title is MISSING and getattr(self, "title", MISSING) is MISSING:
+            raise ValueError("Modal must have a title")
         elif title is not MISSING:
             self.title = title
         self.custom_id: str = os.urandom(16).hex() if custom_id is MISSING else custom_id
@@ -171,7 +171,7 @@ class Modal(BaseView):
         error: :class:`Exception`
             The exception that was raised.
         """
-        _log.error('Ignoring exception in modal %r:', self, exc_info=error)
+        _log.error("Ignoring exception in modal %r:", self, exc_info=error)
 
     def _refresh(
         self,
@@ -180,21 +180,24 @@ class Modal(BaseView):
         resolved: Dict[ResolveKey, Any],
     ) -> None:
         for component in components:
-            if component['type'] == 1:
-                self._refresh(interaction, component['components'], resolved)  # type: ignore
-            elif component['type'] == 18:
-                self._refresh(interaction, [component['component']], resolved)  # type: ignore
+            if component["type"] == 1:
+                self._refresh(interaction, component["components"], resolved)  # type: ignore
+            elif component["type"] == 18:
+                self._refresh(interaction, [component["component"]], resolved)  # type: ignore
             else:
-                custom_id = component.get('custom_id')
+                custom_id = component.get("custom_id")
                 if custom_id is None:
                     continue
 
                 item = find(
-                    lambda i: getattr(i, 'custom_id', None) == custom_id,
+                    lambda i: getattr(i, "custom_id", None) == custom_id,
                     self.walk_children(),
                 )
                 if item is None:
-                    _log.debug('Modal interaction referencing unknown item custom_id %s. Discarding', custom_id)
+                    _log.debug(
+                        "Modal interaction referencing unknown item custom_id %s. Discarding",
+                        custom_id,
+                    )
                     continue
 
                 item._handle_submit(interaction, component, resolved)  # type: ignore
@@ -234,8 +237,8 @@ class Modal(BaseView):
                 # It's also deprecated to use ActionRow in modals
                 components.append(
                     {
-                        'type': 1,
-                        'components': [child.to_component_dict()],
+                        "type": 1,
+                        "components": [child.to_component_dict()],
                     }
                 )
             else:
@@ -255,19 +258,20 @@ class Modal(BaseView):
             namespace = {}
 
         return asyncio.create_task(
-            self._scheduled_task(interaction, components, namespace), name=f'discord-ui-modal-dispatch-{self.id}'
+            self._scheduled_task(interaction, components, namespace),
+            name=f"discord-ui-modal-dispatch-{self.id}",
         )
 
     def to_dict(self) -> Dict[str, Any]:
         payload = {
-            'custom_id': self.custom_id,
-            'title': self.title,
-            'components': self.to_components(),
+            "custom_id": self.custom_id,
+            "title": self.title,
+            "components": self.to_components(),
         }
 
         return payload
 
     def add_item(self, item: Item[Any]) -> Self:
         if len(self._children) >= 5:
-            raise ValueError('maximum number of children exceeded (5)')
+            raise ValueError("maximum number of children exceeded (5)")
         return super().add_item(item)

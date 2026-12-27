@@ -30,7 +30,7 @@ from .user import User
 from .snowflake import Snowflake
 
 
-StatusType = Literal['idle', 'dnd', 'online', 'offline']
+StatusType = Literal["idle", "dnd", "online", "offline"]
 StatusDisplayType = Literal[0, 1, 2]
 
 

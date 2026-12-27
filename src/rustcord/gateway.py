@@ -34,7 +34,19 @@ import time
 import threading
 import traceback
 
-from typing import Any, Callable, Coroutine, Deque, Dict, List, TYPE_CHECKING, NamedTuple, Optional, TypeVar, Tuple
+from typing import (
+    Any,
+    Callable,
+    Coroutine,
+    Deque,
+    Dict,
+    List,
+    TYPE_CHECKING,
+    NamedTuple,
+    Optional,
+    TypeVar,
+    Tuple,
+)
 
 import aiohttp
 import yarl
@@ -52,11 +64,11 @@ except ImportError:
 _log = logging.getLogger(__name__)
 
 __all__ = (
-    'DiscordWebSocket',
-    'KeepAliveHandler',
-    'VoiceKeepAliveHandler',
-    'DiscordVoiceWebSocket',
-    'ReconnectWebSocket',
+    "DiscordWebSocket",
+    "KeepAliveHandler",
+    "VoiceKeepAliveHandler",
+    "DiscordVoiceWebSocket",
+    "ReconnectWebSocket",
 )
 
 if TYPE_CHECKING:
@@ -73,7 +85,7 @@ class ReconnectWebSocket(Exception):
     def __init__(self, shard_id: Optional[int], *, resume: bool = True) -> None:
         self.shard_id: Optional[int] = shard_id
         self.resume: bool = resume
-        self.op: str = 'RESUME' if resume else 'IDENTIFY'
+        self.op: str = "RESUME" if resume else "IDENTIFY"
 
 
 class WebSocketClosure(Exception):
@@ -124,7 +136,11 @@ class GatewayRatelimiter:
         async with self.lock:
             delta = self.get_delay()
             if delta:
-                _log.warning('WebSocket in shard ID %s is ratelimited, waiting %.2f seconds', self.shard_id, delta)
+                _log.warning(
+                    "WebSocket in shard ID %s is ratelimited, waiting %.2f seconds",
+                    self.shard_id,
+                    delta,
+                )
                 await asyncio.sleep(delta)
 
 
@@ -137,42 +153,47 @@ class KeepAliveHandler(threading.Thread):
         shard_id: Optional[int] = None,
         **kwargs: Any,
     ) -> None:
-        daemon: bool = kwargs.pop('daemon', True)
-        name: str = kwargs.pop('name', f'keep-alive-handler:shard-{shard_id}')
+        daemon: bool = kwargs.pop("daemon", True)
+        name: str = kwargs.pop("name", f"keep-alive-handler:shard-{shard_id}")
         super().__init__(*args, daemon=daemon, name=name, **kwargs)
         self.ws: DiscordWebSocket = ws
         self._main_thread_id: int = ws.thread_id
         self.interval: Optional[float] = interval
         self.shard_id: Optional[int] = shard_id
-        self.msg: str = 'Keeping shard ID %s websocket alive with sequence %s.'
-        self.block_msg: str = 'Shard ID %s heartbeat blocked for more than %s seconds.'
+        self.msg: str = "Keeping shard ID %s websocket alive with sequence %s."
+        self.block_msg: str = "Shard ID %s heartbeat blocked for more than %s seconds."
         self.behind_msg: str = "Can't keep up, shard ID %s websocket is %.1fs behind."
         self._stop_ev: threading.Event = threading.Event()
         self._last_ack: float = time.perf_counter()
         self._last_send: float = time.perf_counter()
         self._last_recv: float = time.perf_counter()
-        self.latency: float = float('inf')
+        self.latency: float = float("inf")
         self.heartbeat_timeout: float = ws._max_heartbeat_timeout
 
     def run(self) -> None:
         while not self._stop_ev.wait(self.interval):
             if self._last_recv + self.heartbeat_timeout < time.perf_counter():
-                _log.warning('Shard ID %s has stopped responding to the gateway. Closing and restarting.', self.shard_id)
+                _log.warning(
+                    "Shard ID %s has stopped responding to the gateway. Closing and restarting.",
+                    self.shard_id,
+                )
                 coro = self.ws.close(4000)
                 f = asyncio.run_coroutine_threadsafe(coro, loop=self.ws.loop)
 
                 try:
                     f.result()
                 except Exception:
-                    _log.exception('An error occurred while stopping the gateway. Ignoring.')
+                    _log.exception("An error occurred while stopping the gateway. Ignoring.")
                 except BaseException as exc:
-                    _log.debug('A BaseException was raised while stopping the gateway', exc_info=exc)
+                    _log.debug(
+                        "A BaseException was raised while stopping the gateway", exc_info=exc
+                    )
                 finally:
                     self.stop()
                 return
 
             data = self.get_payload()
-            _log.debug(self.msg, self.shard_id, data['d'])
+            _log.debug(self.msg, self.shard_id, data["d"])
             f = asyncio.run_coroutine_threadsafe(self._send_heartbeat(data), loop=self.ws.loop)
             try:
                 # block until sending is complete
@@ -188,8 +209,8 @@ class KeepAliveHandler(threading.Thread):
                         except KeyError:
                             msg = self.block_msg
                         else:
-                            stack = ''.join(traceback.format_stack(frame))
-                            msg = f'{self.block_msg}\nLoop thread traceback (most recent call last):\n{stack}'
+                            stack = "".join(traceback.format_stack(frame))
+                            msg = f"{self.block_msg}\nLoop thread traceback (most recent call last):\n{stack}"
                         _log.warning(msg, self.shard_id, total)
 
             except Exception:
@@ -197,8 +218,8 @@ class KeepAliveHandler(threading.Thread):
 
     def get_payload(self) -> Dict[str, Any]:
         return {
-            'op': self.ws.HEARTBEAT,
-            'd': self.ws.sequence,
+            "op": self.ws.HEARTBEAT,
+            "d": self.ws.sequence,
         }
 
     def stop(self) -> None:
@@ -228,19 +249,19 @@ class VoiceKeepAliveHandler(KeepAliveHandler):
         ws: DiscordVoiceWebSocket
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        name: str = kwargs.pop('name', f'voice-keep-alive-handler:{id(self):#x}')
+        name: str = kwargs.pop("name", f"voice-keep-alive-handler:{id(self):#x}")
         super().__init__(*args, name=name, **kwargs)
         self.recent_ack_latencies: Deque[float] = deque(maxlen=20)
-        self.msg: str = 'Keeping shard ID %s voice websocket alive with timestamp %s.'
-        self.block_msg: str = 'Shard ID %s voice heartbeat blocked for more than %s seconds'
-        self.behind_msg: str = 'High socket latency, shard ID %s heartbeat is %.1fs behind'
+        self.msg: str = "Keeping shard ID %s voice websocket alive with timestamp %s."
+        self.block_msg: str = "Shard ID %s voice heartbeat blocked for more than %s seconds"
+        self.behind_msg: str = "High socket latency, shard ID %s heartbeat is %.1fs behind"
 
     def get_payload(self) -> Dict[str, Any]:
         return {
-            'op': self.ws.HEARTBEAT,
-            'd': {
-                't': int(time.time() * 1000),
-                'seq_ack': self.ws.seq_ack,
+            "op": self.ws.HEARTBEAT,
+            "d": {
+                "t": int(time.time() * 1000),
+                "seq_ack": self.ws.seq_ack,
             },
         }
 
@@ -253,11 +274,11 @@ class VoiceKeepAliveHandler(KeepAliveHandler):
 
 
 class DiscordClientWebSocketResponse(aiohttp.ClientWebSocketResponse):
-    async def close(self, *, code: int = 4000, message: bytes = b'') -> bool:
+    async def close(self, *, code: int = 4000, message: bytes = b"") -> bool:
         return await super().close(code=code, message=message)
 
 
-DWS = TypeVar('DWS', bound='DiscordWebSocket')
+DWS = TypeVar("DWS", bound="DiscordWebSocket")
 
 
 class DiscordWebSocket:
@@ -328,7 +349,9 @@ class DiscordWebSocket:
     GUILD_SYNC                  = 12
     # fmt: on
 
-    def __init__(self, socket: aiohttp.ClientWebSocketResponse, *, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(
+        self, socket: aiohttp.ClientWebSocketResponse, *, loop: asyncio.AbstractEventLoop
+    ) -> None:
         self.socket: aiohttp.ClientWebSocketResponse = socket
         self.loop: asyncio.AbstractEventLoop = loop
 
@@ -355,7 +378,7 @@ class DiscordWebSocket:
         return self._rate_limiter.is_ratelimited()
 
     def debug_log_receive(self, data: Dict[str, Any], /) -> None:
-        self._dispatch('socket_raw_receive', data)
+        self._dispatch("socket_raw_receive", data)
 
     def log_receive(self, _: Dict[str, Any], /) -> None:
         pass
@@ -371,7 +394,7 @@ class DiscordWebSocket:
         session: Optional[str] = None,
         sequence: Optional[int] = None,
         resume: bool = False,
-        encoding: str = 'json',
+        encoding: str = "json",
         compress: bool = True,
     ) -> Self:
         """Creates a main websocket for Discord from a :class:`Client`.
@@ -387,7 +410,9 @@ class DiscordWebSocket:
             url = gateway.with_query(v=INTERNAL_API_VERSION, encoding=encoding)
         else:
             url = gateway.with_query(
-                v=INTERNAL_API_VERSION, encoding=encoding, compress=utils._ActiveDecompressionContext.COMPRESSION_TYPE
+                v=INTERNAL_API_VERSION,
+                encoding=encoding,
+                compress=utils._ActiveDecompressionContext.COMPRESSION_TYPE,
             )
 
         try:
@@ -426,7 +451,7 @@ class DiscordWebSocket:
 
         client._connection._update_references(ws)
 
-        _log.debug('Created websocket connected to %s', gateway)
+        _log.debug("Created websocket connected to %s", gateway)
 
         # poll event for OP Hello
         await ws.poll_event()
@@ -471,51 +496,51 @@ class DiscordWebSocket:
     async def identify(self) -> None:
         """Sends the IDENTIFY packet."""
         payload = {
-            'op': self.IDENTIFY,
-            'd': {
-                'token': self.token,
-                'properties': {
-                    'os': sys.platform,
-                    'browser': 'discord.py',
-                    'device': 'discord.py',
+            "op": self.IDENTIFY,
+            "d": {
+                "token": self.token,
+                "properties": {
+                    "os": sys.platform,
+                    "browser": "discord.py",
+                    "device": "discord.py",
                 },
-                'compress': True,
-                'large_threshold': 250,
+                "compress": True,
+                "large_threshold": 250,
             },
         }
 
         if self.shard_id is not None and self.shard_count is not None:
-            payload['d']['shard'] = [self.shard_id, self.shard_count]
+            payload["d"]["shard"] = [self.shard_id, self.shard_count]
 
         state = self._connection
         if state._activity is not None or state._status is not None:
-            payload['d']['presence'] = {
-                'status': state._status,
-                'game': state._activity,
-                'since': 0,
-                'afk': False,
+            payload["d"]["presence"] = {
+                "status": state._status,
+                "game": state._activity,
+                "since": 0,
+                "afk": False,
             }
 
         if state._intents is not None:
-            payload['d']['intents'] = state._intents.value
+            payload["d"]["intents"] = state._intents.value
 
-        await self.call_hooks('before_identify', self.shard_id, initial=self._initial_identify)
+        await self.call_hooks("before_identify", self.shard_id, initial=self._initial_identify)
         await self.send_as_json(payload)
-        _log.debug('Shard ID %s has sent the IDENTIFY payload.', self.shard_id)
+        _log.debug("Shard ID %s has sent the IDENTIFY payload.", self.shard_id)
 
     async def resume(self) -> None:
         """Sends the RESUME packet."""
         payload = {
-            'op': self.RESUME,
-            'd': {
-                'seq': self.sequence,
-                'session_id': self.session_id,
-                'token': self.token,
+            "op": self.RESUME,
+            "d": {
+                "seq": self.sequence,
+                "session_id": self.session_id,
+                "token": self.token,
             },
         }
 
         await self.send_as_json(payload)
-        _log.debug('Shard ID %s has sent the RESUME payload.', self.shard_id)
+        _log.debug("Shard ID %s has sent the RESUME payload.", self.shard_id)
 
     async def received_message(self, msg: Any, /) -> None:
         if type(msg) is bytes:
@@ -528,14 +553,14 @@ class DiscordWebSocket:
         self.log_receive(msg)
         msg = utils._from_json(msg)
 
-        _log.debug('For Shard ID %s: WebSocket Event: %s', self.shard_id, msg)
-        event = msg.get('t')
+        _log.debug("For Shard ID %s: WebSocket Event: %s", self.shard_id, msg)
+        event = msg.get("t")
         if event:
-            self._dispatch('socket_event_type', event)
+            self._dispatch("socket_event_type", event)
 
-        op = msg.get('op')
-        data = msg.get('d')
-        seq = msg.get('s')
+        op = msg.get("op")
+        data = msg.get("d")
+        seq = msg.get("s")
         if seq is not None:
             self.sequence = seq
 
@@ -547,7 +572,7 @@ class DiscordWebSocket:
                 # "reconnect" can only be handled by the Client
                 # so we terminate our connection and raise an
                 # internal exception signalling to reconnect.
-                _log.debug('Received RECONNECT opcode.')
+                _log.debug("Received RECONNECT opcode.")
                 await self.close()
                 raise ReconnectWebSocket(self.shard_id)
 
@@ -563,8 +588,10 @@ class DiscordWebSocket:
                 return
 
             if op == self.HELLO:
-                interval = data['heartbeat_interval'] / 1000.0
-                self._keep_alive = KeepAliveHandler(ws=self, interval=interval, shard_id=self.shard_id)
+                interval = data["heartbeat_interval"] / 1000.0
+                self._keep_alive = KeepAliveHandler(
+                    ws=self, interval=interval, shard_id=self.shard_id
+                )
                 # send a heartbeat immediately
                 await self.send_as_json(self._keep_alive.get_payload())
                 self._keep_alive.start()
@@ -578,28 +605,34 @@ class DiscordWebSocket:
                 self.sequence = None
                 self.session_id = None
                 self.gateway = self.DEFAULT_GATEWAY
-                _log.info('Shard ID %s session has been invalidated.', self.shard_id)
+                _log.info("Shard ID %s session has been invalidated.", self.shard_id)
                 await self.close(code=1000)
                 raise ReconnectWebSocket(self.shard_id, resume=False)
 
-            _log.warning('Unknown OP code %s.', op)
+            _log.warning("Unknown OP code %s.", op)
             return
 
-        if event == 'READY':
-            self.sequence = msg['s']
-            self.session_id = data['session_id']
-            self.gateway = yarl.URL(data['resume_gateway_url'])
-            _log.info('Shard ID %s has connected to Gateway (Session ID: %s).', self.shard_id, self.session_id)
+        if event == "READY":
+            self.sequence = msg["s"]
+            self.session_id = data["session_id"]
+            self.gateway = yarl.URL(data["resume_gateway_url"])
+            _log.info(
+                "Shard ID %s has connected to Gateway (Session ID: %s).",
+                self.shard_id,
+                self.session_id,
+            )
 
-        elif event == 'RESUMED':
+        elif event == "RESUMED":
             # pass back the shard ID to the resumed handler
-            data['__shard_id__'] = self.shard_id
-            _log.info('Shard ID %s has successfully RESUMED session %s.', self.shard_id, self.session_id)
+            data["__shard_id__"] = self.shard_id
+            _log.info(
+                "Shard ID %s has successfully RESUMED session %s.", self.shard_id, self.session_id
+            )
 
         try:
             func = self._discord_parsers[event]
         except KeyError:
-            _log.debug('Unknown event %s.', event)
+            _log.debug("Unknown event %s.", event)
         else:
             func(data)
 
@@ -632,7 +665,7 @@ class DiscordWebSocket:
     def latency(self) -> float:
         """:class:`float`: Measures latency between a HEARTBEAT and a HEARTBEAT_ACK in seconds."""
         heartbeat = self._keep_alive
-        return float('inf') if heartbeat is None else heartbeat.latency
+        return float("inf") if heartbeat is None else heartbeat.latency
 
     def _can_handle_close(self) -> bool:
         code = self._close_code or self.socket.close_code
@@ -656,10 +689,14 @@ class DiscordWebSocket:
             elif msg.type is aiohttp.WSMsgType.BINARY:
                 await self.received_message(msg.data)
             elif msg.type is aiohttp.WSMsgType.ERROR:
-                _log.debug('Received error %s', msg)
+                _log.debug("Received error %s", msg)
                 raise WebSocketClosure
-            elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSE):
-                _log.debug('Received %s', msg)
+            elif msg.type in (
+                aiohttp.WSMsgType.CLOSED,
+                aiohttp.WSMsgType.CLOSING,
+                aiohttp.WSMsgType.CLOSE,
+            ):
+                _log.debug("Received %s", msg)
                 raise WebSocketClosure
         except (asyncio.TimeoutError, WebSocketClosure) as e:
             # Ensure the keep alive handler is closed
@@ -669,20 +706,20 @@ class DiscordWebSocket:
 
             await self.socket.close(code=4000)
             if isinstance(e, asyncio.TimeoutError):
-                _log.debug('Timed out receiving packet. Attempting a reconnect.')
+                _log.debug("Timed out receiving packet. Attempting a reconnect.")
                 raise ReconnectWebSocket(self.shard_id) from None
 
             code = self._close_code or self.socket.close_code
             if self._can_handle_close():
-                _log.debug('Websocket closed with %s, attempting a reconnect.', code)
+                _log.debug("Websocket closed with %s, attempting a reconnect.", code)
                 raise ReconnectWebSocket(self.shard_id) from None
             else:
-                _log.debug('Websocket closed with %s, cannot reconnect.', code)
+                _log.debug("Websocket closed with %s, cannot reconnect.", code)
                 raise ConnectionClosed(self.socket, shard_id=self.shard_id, code=code) from None
 
     async def debug_send(self, data: str, /) -> None:
         await self._rate_limiter.block()
-        self._dispatch('socket_raw_send', data)
+        self._dispatch("socket_raw_send", data)
         await self.socket.send_str(data)
 
     async def send(self, data: str, /) -> None:
@@ -713,21 +750,21 @@ class DiscordWebSocket:
     ) -> None:
         if activity is not None:
             if not isinstance(activity, BaseActivity):
-                raise TypeError('activity must derive from BaseActivity.')
+                raise TypeError("activity must derive from BaseActivity.")
             activities = [activity.to_dict()]
         else:
             activities = []
 
-        if status == 'idle':
+        if status == "idle":
             since = int(time.time() * 1000)
 
         payload = {
-            'op': self.PRESENCE,
-            'd': {
-                'activities': activities,
-                'afk': False,
-                'since': since,
-                'status': status,
+            "op": self.PRESENCE,
+            "d": {
+                "activities": activities,
+                "afk": False,
+                "since": since,
+                "status": status,
             },
         }
 
@@ -746,22 +783,22 @@ class DiscordWebSocket:
         nonce: Optional[str] = None,
     ) -> None:
         payload = {
-            'op': self.REQUEST_MEMBERS,
-            'd': {
-                'guild_id': guild_id,
-                'presences': presences,
-                'limit': limit,
+            "op": self.REQUEST_MEMBERS,
+            "d": {
+                "guild_id": guild_id,
+                "presences": presences,
+                "limit": limit,
             },
         }
 
         if nonce:
-            payload['d']['nonce'] = nonce
+            payload["d"]["nonce"] = nonce
 
         if user_ids:
-            payload['d']['user_ids'] = user_ids
+            payload["d"]["user_ids"] = user_ids
 
         if query is not None:
-            payload['d']['query'] = query
+            payload["d"]["query"] = query
 
         await self.send_as_json(payload)
 
@@ -773,16 +810,16 @@ class DiscordWebSocket:
         self_deaf: bool = False,
     ) -> None:
         payload = {
-            'op': self.VOICE_STATE,
-            'd': {
-                'guild_id': guild_id,
-                'channel_id': channel_id,
-                'self_mute': self_mute,
-                'self_deaf': self_deaf,
+            "op": self.VOICE_STATE,
+            "d": {
+                "guild_id": guild_id,
+                "channel_id": channel_id,
+                "self_mute": self_mute,
+                "self_deaf": self_deaf,
             },
         }
 
-        _log.debug('Updating our voice state to %s.', payload)
+        _log.debug("Updating our voice state to %s.", payload)
         await self.send_as_json(payload)
 
     async def close(self, code: int = 4000) -> None:
@@ -794,7 +831,7 @@ class DiscordWebSocket:
         await self.socket.close(code=code)
 
 
-DVWS = TypeVar('DVWS', bound='DiscordVoiceWebSocket')
+DVWS = TypeVar("DVWS", bound="DiscordVoiceWebSocket")
 
 
 class DiscordVoiceWebSocket:
@@ -882,11 +919,11 @@ class DiscordVoiceWebSocket:
         pass
 
     async def send_as_json(self, data: Any) -> None:
-        _log.debug('Sending voice websocket frame: %s.', data)
+        _log.debug("Sending voice websocket frame: %s.", data)
         await self.ws.send_str(utils._to_json(data))
 
     async def send_binary(self, opcode: int, data: bytes) -> None:
-        _log.debug('Sending voice websocket binary frame: opcode=%s size=%d', opcode, len(data))
+        _log.debug("Sending voice websocket binary frame: opcode=%s size=%d", opcode, len(data))
         await self.ws.send_bytes(bytes([opcode]) + data)
 
     send_heartbeat = send_as_json
@@ -894,12 +931,12 @@ class DiscordVoiceWebSocket:
     async def resume(self) -> None:
         state = self._connection
         payload = {
-            'op': self.RESUME,
-            'd': {
-                'token': state.token,
-                'server_id': str(state.server_id),
-                'session_id': state.session_id,
-                'seq_ack': self.seq_ack,
+            "op": self.RESUME,
+            "d": {
+                "token": state.token,
+                "server_id": str(state.server_id),
+                "session_id": state.session_id,
+                "seq_ack": self.seq_ack,
             },
         }
         await self.send_as_json(payload)
@@ -907,13 +944,13 @@ class DiscordVoiceWebSocket:
     async def identify(self) -> None:
         state = self._connection
         payload = {
-            'op': self.IDENTIFY,
-            'd': {
-                'server_id': str(state.server_id),
-                'user_id': str(state.user.id),
-                'session_id': state.session_id,
-                'token': state.token,
-                'max_dave_protocol_version': state.max_dave_protocol_version,
+            "op": self.IDENTIFY,
+            "d": {
+                "server_id": str(state.server_id),
+                "user_id": str(state.user.id),
+                "session_id": state.session_id,
+                "token": state.token,
+                "max_dave_protocol_version": state.max_dave_protocol_version,
             },
         }
         await self.send_as_json(payload)
@@ -928,7 +965,7 @@ class DiscordVoiceWebSocket:
         seq_ack: int = -1,
     ) -> Self:
         """Creates a voice websocket for the :class:`VoiceClient`."""
-        gateway = f'wss://{state.endpoint}/?v=8'
+        gateway = f"wss://{state.endpoint}/?v=8"
         client = state.voice_client
         http = client._state.http
         socket = await http.ws_connect(gateway, compress=15)
@@ -948,13 +985,13 @@ class DiscordVoiceWebSocket:
 
     async def select_protocol(self, ip: str, port: int, mode: str) -> None:
         payload = {
-            'op': self.SELECT_PROTOCOL,
-            'd': {
-                'protocol': 'udp',
-                'data': {
-                    'address': ip,
-                    'port': port,
-                    'mode': mode,
+            "op": self.SELECT_PROTOCOL,
+            "d": {
+                "protocol": "udp",
+                "data": {
+                    "address": ip,
+                    "port": port,
+                    "mode": mode,
                 },
             },
         }
@@ -963,9 +1000,9 @@ class DiscordVoiceWebSocket:
 
     async def client_connect(self) -> None:
         payload = {
-            'op': self.CLIENT_CONNECT,
-            'd': {
-                'audio_ssrc': self._connection.ssrc,
+            "op": self.CLIENT_CONNECT,
+            "d": {
+                "audio_ssrc": self._connection.ssrc,
             },
         }
 
@@ -973,11 +1010,11 @@ class DiscordVoiceWebSocket:
 
     async def speak(self, state: SpeakingState = SpeakingState.voice) -> None:
         payload = {
-            'op': self.SPEAKING,
-            'd': {
-                'speaking': int(state),
-                'delay': 0,
-                'ssrc': self._connection.ssrc,
+            "op": self.SPEAKING,
+            "d": {
+                "speaking": int(state),
+                "delay": 0,
+                "ssrc": self._connection.ssrc,
             },
         }
 
@@ -985,19 +1022,19 @@ class DiscordVoiceWebSocket:
 
     async def send_transition_ready(self, transition_id: int):
         payload = {
-            'op': DiscordVoiceWebSocket.DAVE_TRANSITION_READY,
-            'd': {
-                'transition_id': transition_id,
+            "op": DiscordVoiceWebSocket.DAVE_TRANSITION_READY,
+            "d": {
+                "transition_id": transition_id,
             },
         }
 
         await self.send_as_json(payload)
 
     async def received_message(self, msg: Dict[str, Any]) -> None:
-        _log.debug('Voice websocket frame received: %s', msg)
-        op = msg['op']
-        data = msg['d']  # According to Discord this key is always given
-        self.seq_ack = msg.get('seq', self.seq_ack)  # this key could not be given
+        _log.debug("Voice websocket frame received: %s", msg)
+        op = msg["op"]
+        data = msg["d"]  # According to Discord this key is always given
+        self.seq_ack = msg.get("seq", self.seq_ack)  # this key could not be given
 
         if op == self.READY:
             await self.initial_connection(data)
@@ -1005,49 +1042,54 @@ class DiscordVoiceWebSocket:
             if self._keep_alive:
                 self._keep_alive.ack()
         elif op == self.RESUMED:
-            _log.debug('Voice RESUME succeeded.')
+            _log.debug("Voice RESUME succeeded.")
         elif op == self.SESSION_DESCRIPTION:
-            self._connection.mode = data['mode']
+            self._connection.mode = data["mode"]
             await self.load_secret_key(data)
-            self._connection.dave_protocol_version = data['dave_protocol_version']
-            if data['dave_protocol_version'] > 0:
+            self._connection.dave_protocol_version = data["dave_protocol_version"]
+            if data["dave_protocol_version"] > 0:
                 await self._connection.reinit_dave_session()
         elif op == self.HELLO:
-            interval = data['heartbeat_interval'] / 1000.0
+            interval = data["heartbeat_interval"] / 1000.0
             self._keep_alive = VoiceKeepAliveHandler(ws=self, interval=min(interval, 5.0))
             self._keep_alive.start()
         elif self._connection.dave_session:
             state = self._connection
             if op == self.DAVE_PREPARE_TRANSITION:
                 _log.debug(
-                    'Preparing for DAVE transition id %d for protocol version %d',
-                    data['transition_id'],
-                    data['protocol_version'],
+                    "Preparing for DAVE transition id %d for protocol version %d",
+                    data["transition_id"],
+                    data["protocol_version"],
                 )
-                state.dave_pending_transitions[data['transition_id']] = data['protocol_version']
-                if data['transition_id'] == 0:
-                    await state._execute_transition(data['transition_id'])
+                state.dave_pending_transitions[data["transition_id"]] = data["protocol_version"]
+                if data["transition_id"] == 0:
+                    await state._execute_transition(data["transition_id"])
                 else:
-                    if data['protocol_version'] == 0 and state.dave_session:
+                    if data["protocol_version"] == 0 and state.dave_session:
                         state.dave_session.set_passthrough_mode(True, 120)
 
-                    await self.send_transition_ready(data['transition_id'])
+                    await self.send_transition_ready(data["transition_id"])
             elif op == self.DAVE_EXECUTE_TRANSITION:
-                _log.debug('Executing DAVE transition id %d', data['transition_id'])
-                await state._execute_transition(data['transition_id'])
+                _log.debug("Executing DAVE transition id %d", data["transition_id"])
+                await state._execute_transition(data["transition_id"])
             elif op == self.DAVE_PREPARE_EPOCH:
-                _log.debug('Preparing for DAVE epoch %d', data['epoch'])
+                _log.debug("Preparing for DAVE epoch %d", data["epoch"])
                 # When the epoch ID is equal to 1, this message indicates that a new MLS group is to be created for the given protocol version.
-                if data['epoch'] == 1:
-                    state.dave_protocol_version = data['protocol_version']
+                if data["epoch"] == 1:
+                    state.dave_protocol_version = data["protocol_version"]
                     await state.reinit_dave_session()
 
         await self._hook(self, msg)
 
     async def received_binary_message(self, msg: bytes) -> None:
-        self.seq_ack = struct.unpack_from('>H', msg, 0)[0]
+        self.seq_ack = struct.unpack_from(">H", msg, 0)[0]
         op = msg[2]
-        _log.debug('Voice websocket binary frame received: %d bytes; seq=%s op=%s', len(msg), self.seq_ack, op)
+        _log.debug(
+            "Voice websocket binary frame received: %d bytes; seq=%s op=%s",
+            len(msg),
+            self.seq_ack,
+            op,
+        )
         state = self._connection
 
         if state.dave_session is None:
@@ -1055,65 +1097,68 @@ class DiscordVoiceWebSocket:
 
         if op == self.MLS_EXTERNAL_SENDER:
             state.dave_session.set_external_sender(msg[3:])
-            _log.debug('Set MLS external sender')
+            _log.debug("Set MLS external sender")
         elif op == self.MLS_PROPOSALS:
             optype = msg[3]
             result = state.dave_session.process_proposals(
-                davey.ProposalsOperationType.append if optype == 0 else davey.ProposalsOperationType.revoke, msg[4:]
+                davey.ProposalsOperationType.append
+                if optype == 0
+                else davey.ProposalsOperationType.revoke,
+                msg[4:],
             )
             if isinstance(result, davey.CommitWelcome):
                 await self.send_binary(
                     DiscordVoiceWebSocket.MLS_COMMIT_WELCOME,
                     result.commit + result.welcome if result.welcome else result.commit,
                 )
-            _log.debug('MLS proposals processed')
+            _log.debug("MLS proposals processed")
         elif op == self.MLS_ANNOUNCE_COMMIT_TRANSITION:
-            transition_id = struct.unpack_from('>H', msg, 3)[0]
+            transition_id = struct.unpack_from(">H", msg, 3)[0]
             try:
                 state.dave_session.process_commit(msg[5:])
                 if transition_id != 0:
                     state.dave_pending_transitions[transition_id] = state.dave_protocol_version
                     await self.send_transition_ready(transition_id)
-                _log.debug('MLS commit processed for transition id %d', transition_id)
+                _log.debug("MLS commit processed for transition id %d", transition_id)
             except Exception:
                 await state._recover_from_invalid_commit(transition_id)
         elif op == self.MLS_WELCOME:
-            transition_id = struct.unpack_from('>H', msg, 3)[0]
+            transition_id = struct.unpack_from(">H", msg, 3)[0]
             try:
                 state.dave_session.process_welcome(msg[5:])
                 if transition_id != 0:
                     state.dave_pending_transitions[transition_id] = state.dave_protocol_version
                     await self.send_transition_ready(transition_id)
-                _log.debug('MLS welcome processed for transition id %d', transition_id)
+                _log.debug("MLS welcome processed for transition id %d", transition_id)
             except Exception:
                 await state._recover_from_invalid_commit(transition_id)
 
     async def initial_connection(self, data: Dict[str, Any]) -> None:
         state = self._connection
-        state.ssrc = data['ssrc']
-        state.voice_port = data['port']
-        state.endpoint_ip = data['ip']
+        state.ssrc = data["ssrc"]
+        state.voice_port = data["port"]
+        state.endpoint_ip = data["ip"]
 
-        _log.debug('Connecting to voice socket')
+        _log.debug("Connecting to voice socket")
         await self.loop.sock_connect(state.socket, (state.endpoint_ip, state.voice_port))
 
         state.ip, state.port = await self.discover_ip()
         # there *should* always be at least one supported mode (xsalsa20_poly1305)
-        modes = [mode for mode in data['modes'] if mode in self._connection.supported_modes]
-        _log.debug('received supported encryption modes: %s', ', '.join(modes))
+        modes = [mode for mode in data["modes"] if mode in self._connection.supported_modes]
+        _log.debug("received supported encryption modes: %s", ", ".join(modes))
 
         mode = modes[0]
         await self.select_protocol(state.ip, state.port, mode)
-        _log.debug('selected the voice protocol for use (%s)', mode)
+        _log.debug("selected the voice protocol for use (%s)", mode)
 
     async def discover_ip(self) -> Tuple[str, int]:
         state = self._connection
         packet = bytearray(74)
-        struct.pack_into('>H', packet, 0, 1)  # 1 = Send
-        struct.pack_into('>H', packet, 2, 70)  # 70 = Length
-        struct.pack_into('>I', packet, 4, state.ssrc)
+        struct.pack_into(">H", packet, 0, 1)  # 1 = Send
+        struct.pack_into(">H", packet, 2, 70)  # 70 = Length
+        struct.pack_into(">I", packet, 4, state.ssrc)
 
-        _log.debug('Sending ip discovery packet')
+        _log.debug("Sending ip discovery packet")
         await self.loop.sock_sendall(state.socket, packet)
 
         fut: asyncio.Future[bytes] = self.loop.create_future()
@@ -1126,15 +1171,15 @@ class DiscordVoiceWebSocket:
         state.add_socket_listener(get_ip_packet)
         recv = await fut
 
-        _log.debug('Received ip discovery packet: %s', recv)
+        _log.debug("Received ip discovery packet: %s", recv)
 
         # the ip is ascii starting at the 8th byte and ending at the first null
         ip_start = 8
         ip_end = recv.index(0, ip_start)
-        ip = recv[ip_start:ip_end].decode('ascii')
+        ip = recv[ip_start:ip_end].decode("ascii")
 
-        port = struct.unpack_from('>H', recv, len(recv) - 2)[0]
-        _log.debug('detected ip: %s port: %s', ip, port)
+        port = struct.unpack_from(">H", recv, len(recv) - 2)[0]
+        _log.debug("detected ip: %s port: %s", ip, port)
 
         return ip, port
 
@@ -1142,20 +1187,20 @@ class DiscordVoiceWebSocket:
     def latency(self) -> float:
         """:class:`float`: Latency between a HEARTBEAT and its HEARTBEAT_ACK in seconds."""
         heartbeat = self._keep_alive
-        return float('inf') if heartbeat is None else heartbeat.latency
+        return float("inf") if heartbeat is None else heartbeat.latency
 
     @property
     def average_latency(self) -> float:
         """:class:`float`: Average of last 20 HEARTBEAT latencies."""
         heartbeat = self._keep_alive
         if heartbeat is None or not heartbeat.recent_ack_latencies:
-            return float('inf')
+            return float("inf")
 
         return sum(heartbeat.recent_ack_latencies) / len(heartbeat.recent_ack_latencies)
 
     async def load_secret_key(self, data: Dict[str, Any]) -> None:
-        _log.debug('received secret key for voice connection')
-        self.secret_key = self._connection.secret_key = data['secret_key']
+        _log.debug("received secret key for voice connection")
+        self.secret_key = self._connection.secret_key = data["secret_key"]
 
         # Send a speak command with the "not speaking" state.
         # This also tells Discord our SSRC value, which Discord requires before
@@ -1170,10 +1215,14 @@ class DiscordVoiceWebSocket:
         elif msg.type is aiohttp.WSMsgType.BINARY:
             await self.received_binary_message(msg.data)
         elif msg.type is aiohttp.WSMsgType.ERROR:
-            _log.debug('Received voice %s', msg)
+            _log.debug("Received voice %s", msg)
             raise ConnectionClosed(self.ws, shard_id=None) from msg.data
-        elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING):
-            _log.debug('Received voice %s', msg)
+        elif msg.type in (
+            aiohttp.WSMsgType.CLOSED,
+            aiohttp.WSMsgType.CLOSE,
+            aiohttp.WSMsgType.CLOSING,
+        ):
+            _log.debug("Received voice %s", msg)
             raise ConnectionClosed(self.ws, shard_id=None, code=self._close_code)
 
     async def close(self, code: int = 1000) -> None:

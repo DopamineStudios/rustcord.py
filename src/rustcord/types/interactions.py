@@ -113,36 +113,50 @@ class _BaseApplicationCommandInteractionDataOption(TypedDict):
     name: str
 
 
-class _CommandGroupApplicationCommandInteractionDataOption(_BaseApplicationCommandInteractionDataOption):
+class _CommandGroupApplicationCommandInteractionDataOption(
+    _BaseApplicationCommandInteractionDataOption
+):
     type: Literal[1, 2]
     options: List[ApplicationCommandInteractionDataOption]
 
 
-class _BaseValueApplicationCommandInteractionDataOption(_BaseApplicationCommandInteractionDataOption, total=False):
+class _BaseValueApplicationCommandInteractionDataOption(
+    _BaseApplicationCommandInteractionDataOption, total=False
+):
     focused: bool
 
 
-class _StringValueApplicationCommandInteractionDataOption(_BaseValueApplicationCommandInteractionDataOption):
+class _StringValueApplicationCommandInteractionDataOption(
+    _BaseValueApplicationCommandInteractionDataOption
+):
     type: Literal[3]
     value: str
 
 
-class _IntegerValueApplicationCommandInteractionDataOption(_BaseValueApplicationCommandInteractionDataOption):
+class _IntegerValueApplicationCommandInteractionDataOption(
+    _BaseValueApplicationCommandInteractionDataOption
+):
     type: Literal[4]
     value: int
 
 
-class _BooleanValueApplicationCommandInteractionDataOption(_BaseValueApplicationCommandInteractionDataOption):
+class _BooleanValueApplicationCommandInteractionDataOption(
+    _BaseValueApplicationCommandInteractionDataOption
+):
     type: Literal[5]
     value: bool
 
 
-class _SnowflakeValueApplicationCommandInteractionDataOption(_BaseValueApplicationCommandInteractionDataOption):
+class _SnowflakeValueApplicationCommandInteractionDataOption(
+    _BaseValueApplicationCommandInteractionDataOption
+):
     type: Literal[6, 7, 8, 9, 11]
     value: Snowflake
 
 
-class _NumberValueApplicationCommandInteractionDataOption(_BaseValueApplicationCommandInteractionDataOption):
+class _NumberValueApplicationCommandInteractionDataOption(
+    _BaseValueApplicationCommandInteractionDataOption
+):
     type: Literal[10]
     value: float
 
@@ -169,7 +183,9 @@ class _BaseApplicationCommandInteractionData(TypedDict):
     guild_id: NotRequired[Snowflake]
 
 
-class ChatInputApplicationCommandInteractionData(_BaseApplicationCommandInteractionData, total=False):
+class ChatInputApplicationCommandInteractionData(
+    _BaseApplicationCommandInteractionData, total=False
+):
     type: Literal[1]
     options: List[ApplicationCommandInteractionDataOption]
 
@@ -207,7 +223,9 @@ class SelectMessageComponentInteractionData(_BaseMessageComponentInteractionData
     resolved: NotRequired[ResolvedData]
 
 
-MessageComponentInteractionData = Union[ButtonMessageComponentInteractionData, SelectMessageComponentInteractionData]
+MessageComponentInteractionData = Union[
+    ButtonMessageComponentInteractionData, SelectMessageComponentInteractionData
+]
 
 
 class ModalSubmitTextInputInteractionData(ComponentBase):
@@ -308,7 +326,7 @@ class _BaseInteraction(TypedDict):
     guild_locale: NotRequired[str]
     entitlement_sku_ids: NotRequired[List[Snowflake]]
     entitlements: NotRequired[List[Entitlement]]
-    authorizing_integration_owners: Dict[Literal['0', '1'], Snowflake]
+    authorizing_integration_owners: Dict[Literal["0", "1"], Snowflake]
     context: NotRequired[InteractionContextType]
     attachment_size_limit: int
 
@@ -351,7 +369,7 @@ class MessageInteraction(TypedDict):
 class _MessageInteractionMetadata(TypedDict):
     id: Snowflake
     user: User
-    authorizing_integration_owners: Dict[Literal['0', '1'], Snowflake]
+    authorizing_integration_owners: Dict[Literal["0", "1"], Snowflake]
     original_response_message_id: NotRequired[Snowflake]
 
 
@@ -360,12 +378,16 @@ class _ApplicationCommandMessageInteractionMetadata(_MessageInteractionMetadata)
     # command_type: Literal[1, 2, 3, 4]
 
 
-class UserApplicationCommandMessageInteractionMetadata(_ApplicationCommandMessageInteractionMetadata):
+class UserApplicationCommandMessageInteractionMetadata(
+    _ApplicationCommandMessageInteractionMetadata
+):
     # command_type: Literal[2]
     target_user: User
 
 
-class MessageApplicationCommandMessageInteractionMetadata(_ApplicationCommandMessageInteractionMetadata):
+class MessageApplicationCommandMessageInteractionMetadata(
+    _ApplicationCommandMessageInteractionMetadata
+):
     # command_type: Literal[3]
     target_message_id: Snowflake
 

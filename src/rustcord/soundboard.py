@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from .guild import Guild
     from .message import EmojiInputType
 
-__all__ = ('BaseSoundboardSound', 'SoundboardDefaultSound', 'SoundboardSound')
+__all__ = ("BaseSoundboardSound", "SoundboardDefaultSound", "SoundboardSound")
 
 
 class BaseSoundboardSound(Hashable, AssetMixin):
@@ -76,11 +76,11 @@ class BaseSoundboardSound(Hashable, AssetMixin):
         The volume of the sound as floating point percentage (e.g. ``1.0`` for 100%).
     """
 
-    __slots__ = ('_state', 'id', 'volume')
+    __slots__ = ("_state", "id", "volume")
 
     def __init__(self, *, state: ConnectionState, data: BaseSoundboardSoundPayload):
         self._state: ConnectionState = state
-        self.id: int = int(data['sound_id'])
+        self.id: int = int(data["sound_id"])
         self._update(data)
 
     def __eq__(self, other: object) -> bool:
@@ -92,12 +92,12 @@ class BaseSoundboardSound(Hashable, AssetMixin):
         return not self.__eq__(other)
 
     def _update(self, data: BaseSoundboardSoundPayload):
-        self.volume: float = data['volume']
+        self.volume: float = data["volume"]
 
     @property
     def url(self) -> str:
         """:class:`str`: Returns the URL of the sound."""
-        return f'{Asset.BASE}/soundboard-sounds/{self.id}'
+        return f"{Asset.BASE}/soundboard-sounds/{self.id}"
 
 
 class SoundboardDefaultSound(BaseSoundboardSound):
@@ -131,22 +131,22 @@ class SoundboardDefaultSound(BaseSoundboardSound):
         The emoji of the sound.
     """
 
-    __slots__ = ('name', 'emoji')
+    __slots__ = ("name", "emoji")
 
     def __init__(self, *, state: ConnectionState, data: SoundboardDefaultSoundPayload):
-        self.name: str = data['name']
-        self.emoji: PartialEmoji = PartialEmoji(name=data['emoji_name'])
+        self.name: str = data["name"]
+        self.emoji: PartialEmoji = PartialEmoji(name=data["emoji_name"])
         super().__init__(state=state, data=data)
 
     def __repr__(self) -> str:
         attrs = [
-            ('id', self.id),
-            ('name', self.name),
-            ('volume', self.volume),
-            ('emoji', self.emoji),
+            ("id", self.id),
+            ("name", self.name),
+            ("volume", self.volume),
+            ("emoji", self.emoji),
         ]
-        inner = ' '.join('%s=%r' % t for t in attrs)
-        return f'<{self.__class__.__name__} {inner}>'
+        inner = " ".join("%s=%r" % t for t in attrs)
+        return f"<{self.__class__.__name__} {inner}>"
 
 
 class SoundboardSound(BaseSoundboardSound):
@@ -184,39 +184,39 @@ class SoundboardSound(BaseSoundboardSound):
         Whether this sound is available for use.
     """
 
-    __slots__ = ('_state', 'name', 'emoji', '_user', 'available', '_user_id', 'guild')
+    __slots__ = ("_state", "name", "emoji", "_user", "available", "_user_id", "guild")
 
     def __init__(self, *, guild: Guild, state: ConnectionState, data: SoundboardSoundPayload):
         super().__init__(state=state, data=data)
         self.guild = guild
-        self._user_id = utils._get_as_snowflake(data, 'user_id')
-        self._user = data.get('user')
+        self._user_id = utils._get_as_snowflake(data, "user_id")
+        self._user = data.get("user")
 
         self._update(data)
 
     def __repr__(self) -> str:
         attrs = [
-            ('id', self.id),
-            ('name', self.name),
-            ('volume', self.volume),
-            ('emoji', self.emoji),
-            ('user', self.user),
+            ("id", self.id),
+            ("name", self.name),
+            ("volume", self.volume),
+            ("emoji", self.emoji),
+            ("user", self.user),
         ]
-        inner = ' '.join('%s=%r' % t for t in attrs)
-        return f'<{self.__class__.__name__} {inner}>'
+        inner = " ".join("%s=%r" % t for t in attrs)
+        return f"<{self.__class__.__name__} {inner}>"
 
     def _update(self, data: SoundboardSoundPayload):
         super()._update(data)
 
-        self.name: str = data['name']
+        self.name: str = data["name"]
         self.emoji: Optional[PartialEmoji] = None
 
-        emoji_id = utils._get_as_snowflake(data, 'emoji_id')
-        emoji_name = data['emoji_name']
+        emoji_id = utils._get_as_snowflake(data, "emoji_id")
+        emoji_name = data["emoji_name"]
         if emoji_id is not None or emoji_name is not None:
             self.emoji = PartialEmoji(id=emoji_id, name=emoji_name)  # type: ignore # emoji_name cannot be None here
 
-        self.available: bool = data['available']
+        self.available: bool = data["available"]
 
     @property
     def created_at(self) -> datetime.datetime:
@@ -275,15 +275,15 @@ class SoundboardSound(BaseSoundboardSound):
         payload: Dict[str, Any] = {}
 
         if name is not MISSING:
-            payload['name'] = name
+            payload["name"] = name
 
         if volume is not MISSING:
-            payload['volume'] = volume
+            payload["volume"] = volume
 
         if emoji is not MISSING:
             if emoji is None:
-                payload['emoji_id'] = None
-                payload['emoji_name'] = None
+                payload["emoji_id"] = None
+                payload["emoji_name"] = None
             else:
                 if isinstance(emoji, _EmojiTag):
                     partial_emoji = emoji._to_partial()
@@ -294,11 +294,13 @@ class SoundboardSound(BaseSoundboardSound):
 
                 if partial_emoji is not None:
                     if partial_emoji.id is None:
-                        payload['emoji_name'] = partial_emoji.name
+                        payload["emoji_name"] = partial_emoji.name
                     else:
-                        payload['emoji_id'] = partial_emoji.id
+                        payload["emoji_id"] = partial_emoji.id
 
-        data = await self._state.http.edit_soundboard_sound(self.guild.id, self.id, reason=reason, **payload)
+        data = await self._state.http.edit_soundboard_sound(
+            self.guild.id, self.id, reason=reason, **payload
+        )
         return SoundboardSound(guild=self.guild, state=self._state, data=data)
 
     async def delete(self, *, reason: Optional[str] = None) -> None:

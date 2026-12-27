@@ -102,16 +102,16 @@ class Emoji(_EmojiTag, AssetMixin):
     """
 
     __slots__: Tuple[str, ...] = (
-        'require_colons',
-        'animated',
-        'managed',
-        'id',
-        'name',
-        '_roles',
-        'guild_id',
-        '_state',
-        'user',
-        'available',
+        "require_colons",
+        "animated",
+        "managed",
+        "id",
+        "name",
+        "_roles",
+        "guild_id",
+        "_state",
+        "user",
+        "available",
     )
 
     def __init__(self, *, guild: Snowflake, state: ConnectionState, data: EmojiPayload) -> None:
@@ -120,14 +120,14 @@ class Emoji(_EmojiTag, AssetMixin):
         self._from_data(data)
 
     def _from_data(self, emoji: EmojiPayload) -> None:
-        self.require_colons: bool = emoji.get('require_colons', False)
-        self.managed: bool = emoji.get('managed', False)
-        self.id: int = int(emoji['id'])  # type: ignore # This won't be None for full emoji objects.
-        self.name: str = emoji['name']  # type: ignore # This won't be None for full emoji objects.
-        self.animated: bool = emoji.get('animated', False)
-        self.available: bool = emoji.get('available', True)
-        self._roles: SnowflakeList = SnowflakeList(map(int, emoji.get('roles', [])))
-        user = emoji.get('user')
+        self.require_colons: bool = emoji.get("require_colons", False)
+        self.managed: bool = emoji.get("managed", False)
+        self.id: int = int(emoji["id"])  # type: ignore # This won't be None for full emoji objects.
+        self.name: str = emoji["name"]  # type: ignore # This won't be None for full emoji objects.
+        self.animated: bool = emoji.get("animated", False)
+        self.available: bool = emoji.get("available", True)
+        self._roles: SnowflakeList = SnowflakeList(map(int, emoji.get("roles", [])))
+        user = emoji.get("user")
         self.user: Optional[User] = User(state=self._state, data=user) if user else None
 
     def _to_partial(self) -> PartialEmoji:
@@ -135,18 +135,18 @@ class Emoji(_EmojiTag, AssetMixin):
 
     def __iter__(self) -> Iterator[Tuple[str, Any]]:
         for attr in self.__slots__:
-            if attr[0] != '_':
+            if attr[0] != "_":
                 value = getattr(self, attr, None)
                 if value is not None:
                     yield (attr, value)
 
     def __str__(self) -> str:
         if self.animated:
-            return f'<a:{self.name}:{self.id}>'
-        return f'<:{self.name}:{self.id}>'
+            return f"<a:{self.name}:{self.id}>"
+        return f"<:{self.name}:{self.id}>"
 
     def __repr__(self) -> str:
-        return f'<Emoji id={self.id} name={self.name!r} animated={self.animated} managed={self.managed}>'
+        return f"<Emoji id={self.id} name={self.name!r} animated={self.animated} managed={self.managed}>"
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, _EmojiTag) and self.id == other.id
@@ -165,8 +165,8 @@ class Emoji(_EmojiTag, AssetMixin):
     @property
     def url(self) -> str:
         """:class:`str`: Returns the URL of the emoji."""
-        end = 'webp?animated=true' if self.animated else 'png'
-        return f'{Asset.BASE}/emojis/{self.id}.{end}'
+        end = "webp?animated=true" if self.animated else "png"
+        return f"{Asset.BASE}/emojis/{self.id}.{end}"
 
     @property
     def roles(self) -> List[Role]:
@@ -232,7 +232,11 @@ class Emoji(_EmojiTag, AssetMixin):
         await self._state.http.delete_custom_emoji(self.guild_id, self.id, reason=reason)
 
     async def edit(
-        self, *, name: str = MISSING, roles: Collection[Snowflake] = MISSING, reason: Optional[str] = None
+        self,
+        *,
+        name: str = MISSING,
+        roles: Collection[Snowflake] = MISSING,
+        reason: Optional[str] = None,
     ) -> Emoji:
         r"""|coro|
 
@@ -274,16 +278,16 @@ class Emoji(_EmojiTag, AssetMixin):
 
         payload = {}
         if name is not MISSING:
-            payload['name'] = name
+            payload["name"] = name
         if roles is not MISSING:
-            payload['roles'] = [role.id for role in roles]
+            payload["roles"] = [role.id for role in roles]
 
         if self.is_application_owned():
             application_id = self._state.application_id
             if application_id is None:
                 raise MissingApplicationID
 
-            payload.pop('roles', None)
+            payload.pop("roles", None)
             data = await self._state.http.edit_application_emoji(
                 application_id,
                 self.id,
@@ -291,7 +295,9 @@ class Emoji(_EmojiTag, AssetMixin):
             )
             return Emoji(guild=Object(0), data=data, state=self._state)
 
-        data = await self._state.http.edit_custom_emoji(self.guild_id, self.id, payload=payload, reason=reason)
+        data = await self._state.http.edit_custom_emoji(
+            self.guild_id, self.id, payload=payload, reason=reason
+        )
         return Emoji(guild=self.guild, data=data, state=self._state)  # type: ignore # if guild is None, the http request would have failed
 
     def is_application_owned(self) -> bool:

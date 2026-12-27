@@ -84,42 +84,42 @@ except ModuleNotFoundError:
 else:
     HAS_ORJSON = True
 
-_ZSTD_SOURCE: Literal['zstandard', 'compression.zstd'] | None = None
+_ZSTD_SOURCE: Literal["zstandard", "compression.zstd"] | None = None
 
 try:
     from zstandard import ZstdDecompressor  # type: ignore
 
-    _ZSTD_SOURCE = 'zstandard'
+    _ZSTD_SOURCE = "zstandard"
 except ImportError:
     try:
         from compression.zstd import ZstdDecompressor  # type: ignore
 
-        _ZSTD_SOURCE = 'compression.zstd'
+        _ZSTD_SOURCE = "compression.zstd"
     except ImportError:
         import zlib
 
 
 __all__ = (
-    'oauth_url',
-    'snowflake_time',
-    'time_snowflake',
-    'find',
-    'get',
-    'sleep_until',
-    'utcnow',
-    'remove_markdown',
-    'escape_markdown',
-    'escape_mentions',
-    'maybe_coroutine',
-    'as_chunks',
-    'format_dt',
-    'MISSING',
-    'setup_logging',
+    "oauth_url",
+    "snowflake_time",
+    "time_snowflake",
+    "find",
+    "get",
+    "sleep_until",
+    "utcnow",
+    "remove_markdown",
+    "escape_markdown",
+    "escape_mentions",
+    "maybe_coroutine",
+    "as_chunks",
+    "format_dt",
+    "MISSING",
+    "setup_logging",
 )
 
 DISCORD_EPOCH = 1420070400000
 DEFAULT_FILE_SIZE_LIMIT_BYTES = 10485760
-TIMESTAMP_PATTERN: re.Pattern[str] = re.compile(r'<t:(-?\d+)(?::[tTdDfFsSR])?>')
+TIMESTAMP_PATTERN: re.Pattern[str] = re.compile(r"<t:(-?\d+)(?::[tTdDfFsSR])?>")
 
 
 class _MissingSentinel:
@@ -135,7 +135,7 @@ class _MissingSentinel:
         return 0
 
     def __repr__(self):
-        return '...'
+        return "..."
 
 
 MISSING: Any = _MissingSentinel()
@@ -144,7 +144,7 @@ MISSING: Any = _MissingSentinel()
 class _cached_property:
     def __init__(self, function) -> None:
         self.function = function
-        self.__doc__ = getattr(function, '__doc__')
+        self.__doc__ = getattr(function, "__doc__")
 
     def __get__(self, instance, owner):
         if instance is None:
@@ -171,9 +171,9 @@ if TYPE_CHECKING:
 
         def decompress(self, data: bytes, /) -> str | None: ...
 
-    P = ParamSpec('P')
+    P = ParamSpec("P")
 
-    MaybeAwaitableFunc = Callable[P, 'MaybeAwaitable[T]']
+    MaybeAwaitableFunc = Callable[P, "MaybeAwaitable[T]"]
 
     _SnowflakeListBase = array.array[int]
 
@@ -182,8 +182,8 @@ else:
     _SnowflakeListBase = array.array
 
 
-T = TypeVar('T')
-T_co = TypeVar('T_co', covariant=True)
+T = TypeVar("T")
+T_co = TypeVar("T_co", covariant=True)
 _Iter = Union[Iterable[T], AsyncIterable[T]]
 Coro = Coroutine[Any, Any, T]
 MaybeAwaitable = Union[T, Awaitable[T]]
@@ -193,7 +193,7 @@ class CachedSlotProperty(Generic[T, T_co]):
     def __init__(self, name: str, function: Callable[[T], T_co]) -> None:
         self.name = name
         self.function = function
-        self.__doc__ = getattr(function, '__doc__')
+        self.__doc__ = getattr(function, "__doc__")
 
     @overload
     def __get__(self, instance: None, owner: Type[T]) -> CachedSlotProperty[T, T_co]: ...
@@ -221,7 +221,7 @@ class classproperty(Generic[T_co]):
         return self.fget(owner)
 
     def __set__(self, instance: Optional[Any], value: Any) -> None:
-        raise AttributeError('cannot set attribute')
+        raise AttributeError("cannot set attribute")
 
 
 def cached_slot_property(name: str) -> Callable[[Callable[[T], T_co]], CachedSlotProperty[T, T_co]]:
@@ -248,7 +248,7 @@ class SequenceProxy(Sequence[T_co]):
         return self.__proxied
 
     def __repr__(self) -> str:
-        return f'SequenceProxy({self.__proxied!r})'
+        return f"SequenceProxy({self.__proxied!r})"
 
     @overload
     def __getitem__(self, idx: SupportsIndex) -> T_co: ...
@@ -309,14 +309,14 @@ def deprecated(instead: Optional[str] = None) -> Callable[[Callable[P, T]], Call
     def actual_decorator(func: Callable[P, T]) -> Callable[P, T]:
         @functools.wraps(func)
         def decorated(*args: P.args, **kwargs: P.kwargs) -> T:
-            warnings.simplefilter('always', DeprecationWarning)  # turn off filter
+            warnings.simplefilter("always", DeprecationWarning)  # turn off filter
             if instead:
-                fmt = '{0.__name__} is deprecated, use {1} instead.'
+                fmt = "{0.__name__} is deprecated, use {1} instead."
             else:
-                fmt = '{0.__name__} is deprecated.'
+                fmt = "{0.__name__} is deprecated."
 
             warnings.warn(fmt.format(func, instead), stacklevel=2, category=DeprecationWarning)
-            warnings.simplefilter('default', DeprecationWarning)  # reset filter
+            warnings.simplefilter("default", DeprecationWarning)  # reset filter
             return func(*args, **kwargs)
 
         return decorated
@@ -371,19 +371,19 @@ def oauth_url(
     :class:`str`
         The OAuth2 URL for inviting the bot into guilds.
     """
-    url = f'https://discord.com/oauth2/authorize?client_id={client_id}'
+    url = f"https://discord.com/oauth2/authorize?client_id={client_id}"
     if scopes is not None:
-        url += '&scope=' + '+'.join(scopes or ('bot', 'applications.commands'))
+        url += "&scope=" + "+".join(scopes or ("bot", "applications.commands"))
     if permissions is not MISSING:
-        url += f'&permissions={permissions.value}'
+        url += f"&permissions={permissions.value}"
     if guild is not MISSING:
-        url += f'&guild_id={guild.id}'
+        url += f"&guild_id={guild.id}"
     if disable_guild_select:
-        url += '&disable_guild_select=true'
+        url += "&disable_guild_select=true"
     if redirect_uri is not MISSING:
-        url += '&response_type=code&' + urlencode({'redirect_uri': redirect_uri})
+        url += "&response_type=code&" + urlencode({"redirect_uri": redirect_uri})
     if state is not MISSING:
-        url += f'&{urlencode({"state": state})}'
+        url += f"&{urlencode({'state': state})}"
     return url
 
 
@@ -457,7 +457,9 @@ def find(predicate: Callable[[T], Any], iterable: AsyncIterable[T], /) -> Coro[O
 def find(predicate: Callable[[T], Any], iterable: Iterable[T], /) -> Optional[T]: ...
 
 
-def find(predicate: Callable[[T], Any], iterable: _Iter[T], /) -> Union[Optional[T], Coro[Optional[T]]]:
+def find(
+    predicate: Callable[[T], Any], iterable: _Iter[T], /
+) -> Union[Optional[T], Coro[Optional[T]]]:
     r"""A helper to return the first element found in the sequence
     that meets the predicate. For example: ::
 
@@ -488,7 +490,9 @@ def find(predicate: Callable[[T], Any], iterable: _Iter[T], /) -> Union[Optional
 
     return (
         _afind(predicate, iterable)  # type: ignore
-        if hasattr(iterable, '__aiter__')  # isinstance(iterable, collections.abc.AsyncIterable) is too slow
+        if hasattr(
+            iterable, "__aiter__"
+        )  # isinstance(iterable, collections.abc.AsyncIterable) is too slow
         else _find(predicate, iterable)  # type: ignore
     )
 
@@ -501,10 +505,10 @@ def _get(iterable: Iterable[T], /, **attrs: Any) -> Optional[T]:
     # Special case the single element call
     if len(attrs) == 1:
         k, v = attrs.popitem()
-        pred = attrget(k.replace('__', '.'))
+        pred = attrget(k.replace("__", "."))
         return next((elem for elem in iterable if pred(elem) == v), None)
 
-    converted = [(attrget(attr.replace('__', '.')), value) for attr, value in attrs.items()]
+    converted = [(attrget(attr.replace("__", ".")), value) for attr, value in attrs.items()]
     for elem in iterable:
         if _all(pred(elem) == value for pred, value in converted):
             return elem
@@ -519,13 +523,13 @@ async def _aget(iterable: AsyncIterable[T], /, **attrs: Any) -> Optional[T]:
     # Special case the single element call
     if len(attrs) == 1:
         k, v = attrs.popitem()
-        pred = attrget(k.replace('__', '.'))
+        pred = attrget(k.replace("__", "."))
         async for elem in iterable:
             if pred(elem) == v:
                 return elem
         return None
 
-    converted = [(attrget(attr.replace('__', '.')), value) for attr, value in attrs.items()]
+    converted = [(attrget(attr.replace("__", ".")), value) for attr, value in attrs.items()]
 
     async for elem in iterable:
         if _all(pred(elem) == value for pred, value in converted):
@@ -602,7 +606,9 @@ def get(iterable: _Iter[T], /, **attrs: Any) -> Union[Optional[T], Coro[Optional
 
     return (
         _aget(iterable, **attrs)  # type: ignore
-        if hasattr(iterable, '__aiter__')  # isinstance(iterable, collections.abc.AsyncIterable) is too slow
+        if hasattr(
+            iterable, "__aiter__"
+        )  # isinstance(iterable, collections.abc.AsyncIterable) is too slow
         else _get(iterable, **attrs)  # type: ignore
     )
 
@@ -621,64 +627,64 @@ def _get_as_snowflake(data: Any, key: str) -> Optional[int]:
 
 
 def _get_mime_type_for_image(data: bytes):
-    if data.startswith(b'\x89\x50\x4e\x47\x0d\x0a\x1a\x0a'):
-        return 'image/png'
-    elif data[0:3] == b'\xff\xd8\xff' or data[6:10] in (b'JFIF', b'Exif'):
-        return 'image/jpeg'
-    elif data.startswith((b'\x47\x49\x46\x38\x37\x61', b'\x47\x49\x46\x38\x39\x61')):
-        return 'image/gif'
-    elif data.startswith(b'RIFF') and data[8:12] == b'WEBP':
-        return 'image/webp'
+    if data.startswith(b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a"):
+        return "image/png"
+    elif data[0:3] == b"\xff\xd8\xff" or data[6:10] in (b"JFIF", b"Exif"):
+        return "image/jpeg"
+    elif data.startswith((b"\x47\x49\x46\x38\x37\x61", b"\x47\x49\x46\x38\x39\x61")):
+        return "image/gif"
+    elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
     else:
-        raise ValueError('Unsupported image type given')
+        raise ValueError("Unsupported image type given")
 
 
 def _get_mime_type_for_audio(data: bytes):
-    if data.startswith(b'\x49\x44\x33') or data.startswith(b'\xff\xfb'):
-        return 'audio/mpeg'
+    if data.startswith(b"\x49\x44\x33") or data.startswith(b"\xff\xfb"):
+        return "audio/mpeg"
     else:
-        raise ValueError('Unsupported audio type given')
+        raise ValueError("Unsupported audio type given")
 
 
 def _bytes_to_base64_data(data: bytes, *, audio: bool = False) -> str:
-    fmt = 'data:{mime};base64,{data}'
+    fmt = "data:{mime};base64,{data}"
     if audio:
         mime = _get_mime_type_for_audio(data)
     else:
         mime = _get_mime_type_for_image(data)
-    b64 = b64encode(data).decode('ascii')
+    b64 = b64encode(data).decode("ascii")
     return fmt.format(mime=mime, data=b64)
 
 
 def _base64_to_bytes(data: str) -> bytes:
-    return b64decode(data.encode('ascii'))
+    return b64decode(data.encode("ascii"))
 
 
 def _is_submodule(parent: str, child: str) -> bool:
-    return parent == child or child.startswith(parent + '.')
+    return parent == child or child.startswith(parent + ".")
 
 
 if HAS_ORJSON:
 
     def _to_json(obj: Any) -> str:
-        return orjson.dumps(obj).decode('utf-8')
+        return orjson.dumps(obj).decode("utf-8")
 
     _from_json = orjson.loads  # type: ignore
 
 else:
 
     def _to_json(obj: Any) -> str:
-        return json.dumps(obj, separators=(',', ':'), ensure_ascii=True)
+        return json.dumps(obj, separators=(",", ":"), ensure_ascii=True)
 
     _from_json = json.loads
 
 
 def _parse_ratelimit_header(request: Any, *, use_clock: bool = False) -> float:
-    reset_after: Optional[str] = request.headers.get('X-Ratelimit-Reset-After')
+    reset_after: Optional[str] = request.headers.get("X-Ratelimit-Reset-After")
     if use_clock or not reset_after:
         utc = datetime.timezone.utc
         now = datetime.datetime.now(utc)
-        reset = datetime.datetime.fromtimestamp(float(request.headers['X-Ratelimit-Reset']), utc)
+        reset = datetime.datetime.fromtimestamp(float(request.headers["X-Ratelimit-Reset"]), utc)
         return (reset - now).total_seconds()
     else:
         return float(reset_after)
@@ -729,7 +735,9 @@ async def async_all(
     return True
 
 
-async def sane_wait_for(futures: Iterable[Awaitable[T]], *, timeout: Optional[float]) -> Set[asyncio.Task[T]]:
+async def sane_wait_for(
+    futures: Iterable[Awaitable[T]], *, timeout: Optional[float]
+) -> Set[asyncio.Task[T]]:
     ensured = [asyncio.ensure_future(fut) for fut in futures]
     done, pending = await asyncio.wait(ensured, timeout=timeout, return_when=asyncio.ALL_COMPLETED)
 
@@ -823,7 +831,7 @@ class SnowflakeList(_SnowflakeListBase):
         def __init__(self, data: Iterable[int], *, is_sorted: bool = False): ...
 
     def __new__(cls, data: Iterable[int], *, is_sorted: bool = False) -> Self:
-        return array.array.__new__(cls, 'Q', data if is_sorted else sorted(data))  # type: ignore
+        return array.array.__new__(cls, "Q", data if is_sorted else sorted(data))  # type: ignore
 
     def add(self, element: int) -> None:
         i = bisect_left(self, element)
@@ -843,7 +851,7 @@ def _string_width(string: str) -> int:
     if string.isascii():
         return len(string)
 
-    UNICODE_WIDE_CHAR_TYPE = 'WFA'
+    UNICODE_WIDE_CHAR_TYPE = "WFA"
     func = unicodedata.east_asian_width
     return sum(2 if func(char) in UNICODE_WIDE_CHAR_TYPE else 1 for char in string)
 
@@ -884,19 +892,19 @@ def resolve_invite(invite: Union[Invite, str]) -> ResolvedInvite:
     if Invite is not None and isinstance(invite, Invite):
         return ResolvedInvite(invite.code, invite.scheduled_event_id)
     else:
-        rx = r'(?:https?\:\/\/)?discord(?:\.gg|(?:app)?\.com\/invite)\/[^/]+'
+        rx = r"(?:https?\:\/\/)?discord(?:\.gg|(?:app)?\.com\/invite)\/[^/]+"
         m = re.match(rx, invite)
 
         if m:
             url = yarl.URL(invite)
             code = url.parts[-1]
-            event_id = url.query.get('event')
+            event_id = url.query.get("event")
 
             return ResolvedInvite(code, int(event_id) if event_id else None)
 
-        allowed_characters = r'[a-zA-Z0-9\-_]+'
+        allowed_characters = r"[a-zA-Z0-9\-_]+"
         if not re.fullmatch(allowed_characters, invite):
-            raise ValueError('Invite contains characters that are not allowed')
+            raise ValueError("Invite contains characters that are not allowed")
 
         return ResolvedInvite(invite, None)
 
@@ -925,22 +933,26 @@ def resolve_template(code: Union[Template, str]) -> str:
     if Template is not None and isinstance(code, Template):
         return code.code
     else:
-        rx = r'(?:https?\:\/\/)?discord(?:\.new|(?:app)?\.com\/template)\/(.+)'
+        rx = r"(?:https?\:\/\/)?discord(?:\.new|(?:app)?\.com\/template)\/(.+)"
         m = re.match(rx, code)
         if m:
             return m.group(1)
     return code
 
 
-_MARKDOWN_ESCAPE_SUBREGEX = '|'.join(r'\{0}(?=([\s\S]*((?<!\{0})\{0})))'.format(c) for c in ('*', '`', '_', '~', '|'))
+_MARKDOWN_ESCAPE_SUBREGEX = "|".join(
+    r"\{0}(?=([\s\S]*((?<!\{0})\{0})))".format(c) for c in ("*", "`", "_", "~", "|")
+)
 
-_MARKDOWN_ESCAPE_COMMON = r'^>(?:>>)?\s|\[.+\]\(.+\)|^#{1,3}|^\s*-'
+_MARKDOWN_ESCAPE_COMMON = r"^>(?:>>)?\s|\[.+\]\(.+\)|^#{1,3}|^\s*-"
 
-_MARKDOWN_ESCAPE_REGEX = re.compile(rf'(?P<markdown>{_MARKDOWN_ESCAPE_SUBREGEX}|{_MARKDOWN_ESCAPE_COMMON})', re.MULTILINE)
+_MARKDOWN_ESCAPE_REGEX = re.compile(
+    rf"(?P<markdown>{_MARKDOWN_ESCAPE_SUBREGEX}|{_MARKDOWN_ESCAPE_COMMON})", re.MULTILINE
+)
 
-_URL_REGEX = r'(?P<url><[^: >]+:\/[^ >]+>|(?:https?|steam):\/\/[^\s<]+[^<.,:;\"\'\]\s])'
+_URL_REGEX = r"(?P<url><[^: >]+:\/[^ >]+>|(?:https?|steam):\/\/[^\s<]+[^<.,:;\"\'\]\s])"
 
-_MARKDOWN_STOCK_REGEX = rf'(?P<markdown>[_\\~|\*`]|{_MARKDOWN_ESCAPE_COMMON})'
+_MARKDOWN_STOCK_REGEX = rf"(?P<markdown>[_\\~|\*`]|{_MARKDOWN_ESCAPE_COMMON})"
 
 
 def remove_markdown(text: str, *, ignore_links: bool = True) -> str:
@@ -969,11 +981,11 @@ def remove_markdown(text: str, *, ignore_links: bool = True) -> str:
 
     def replacement(match: re.Match[str]) -> str:
         groupdict = match.groupdict()
-        return groupdict.get('url', '')
+        return groupdict.get("url", "")
 
     regex = _MARKDOWN_STOCK_REGEX
     if ignore_links:
-        regex = f'(?:{_URL_REGEX}|{regex})'
+        regex = f"(?:{_URL_REGEX}|{regex})"
     return re.sub(regex, replacement, text, 0, re.MULTILINE)
 
 
@@ -1006,18 +1018,18 @@ def escape_markdown(text: str, *, as_needed: bool = False, ignore_links: bool = 
 
         def replacement(match):
             groupdict = match.groupdict()
-            is_url = groupdict.get('url')
+            is_url = groupdict.get("url")
             if is_url:
                 return is_url
-            return '\\' + groupdict['markdown']
+            return "\\" + groupdict["markdown"]
 
         regex = _MARKDOWN_STOCK_REGEX
         if ignore_links:
-            regex = f'(?:{_URL_REGEX}|{regex})'
+            regex = f"(?:{_URL_REGEX}|{regex})"
         return re.sub(regex, replacement, text, count=0, flags=re.MULTILINE)
     else:
-        text = re.sub(r'\\', r'\\\\', text)
-        return _MARKDOWN_ESCAPE_REGEX.sub(r'\\\1', text)
+        text = re.sub(r"\\", r"\\\\", text)
+        return _MARKDOWN_ESCAPE_REGEX.sub(r"\\\1", text)
 
 
 def escape_mentions(text: str) -> str:
@@ -1043,7 +1055,7 @@ def escape_mentions(text: str) -> str:
     :class:`str`
         The text with the mentions removed.
     """
-    return re.sub(r'@(everyone|here|[!&]?[0-9]{17,20})', '@\u200b\\1', text)
+    return re.sub(r"@(everyone|here|[!&]?[0-9]{17,20})", "@\u200b\\1", text)
 
 
 def _chunk(iterator: Iterable[T], max_size: int) -> Iterator[List[T]]:
@@ -1106,7 +1118,7 @@ def as_chunks(iterator: _Iter[T], max_size: int) -> _Iter[List[T]]:
         A new iterator which yields chunks of a given size.
     """
     if max_size <= 0:
-        raise ValueError('Chunk sizes must be greater than 0.')
+        raise ValueError("Chunk sizes must be greater than 0.")
 
     if isinstance(iterator, AsyncIterable):
         return _achunk(iterator, max_size)
@@ -1153,26 +1165,26 @@ def evaluate_annotation(
         cache[tp] = evaluated
         return evaluated
 
-    if PY_312 and getattr(tp.__repr__, '__objclass__', None) is typing.TypeAliasType:  # type: ignore
+    if PY_312 and getattr(tp.__repr__, "__objclass__", None) is typing.TypeAliasType:  # type: ignore
         temp_locals = dict(**locals, **{t.__name__: t for t in tp.__type_params__})
         annotation = evaluate_annotation(tp.__value__, globals, temp_locals, cache.copy())
-        if hasattr(tp, '__args__'):
+        if hasattr(tp, "__args__"):
             annotation = annotation[tp.__args__]
         return annotation
 
-    if hasattr(tp, '__supertype__'):
+    if hasattr(tp, "__supertype__"):
         return evaluate_annotation(tp.__supertype__, globals, locals, cache)
 
-    if hasattr(tp, '__metadata__'):
+    if hasattr(tp, "__metadata__"):
         # Annotated[X, Y] can access Y via __metadata__
         metadata = tp.__metadata__[0]
         return evaluate_annotation(metadata, globals, locals, cache)
 
-    if hasattr(tp, '__args__'):
+    if hasattr(tp, "__args__"):
         implicit_str = True
         is_literal = False
         args = tp.__args__
-        if not hasattr(tp, '__origin__'):
+        if not hasattr(tp, "__origin__"):
             if PY_310 and tp.__class__ is types.UnionType:  # type: ignore
                 converted = Union[args]  # type: ignore
                 return evaluate_annotation(converted, globals, locals, cache)
@@ -1190,10 +1202,15 @@ def evaluate_annotation(
             implicit_str = False
             is_literal = True
 
-        evaluated_args = tuple(evaluate_annotation(arg, globals, locals, cache, implicit_str=implicit_str) for arg in args)
+        evaluated_args = tuple(
+            evaluate_annotation(arg, globals, locals, cache, implicit_str=implicit_str)
+            for arg in args
+        )
 
-        if is_literal and not all(isinstance(x, (str, int, bool, type(None))) for x in evaluated_args):
-            raise TypeError('Literal arguments must be of type str, int, bool, or NoneType.')
+        if is_literal and not all(
+            isinstance(x, (str, int, bool, type(None))) for x in evaluated_args
+        ):
+            raise TypeError("Literal arguments must be of type str, int, bool, or NoneType.")
 
         try:
             return tp.copy_with(evaluated_args)
@@ -1231,11 +1248,11 @@ def is_inside_class(func: Callable[..., Any]) -> bool:
 
     if func.__qualname__ == func.__name__:
         return False
-    (remaining, _, _) = func.__qualname__.rpartition('.')
-    return not remaining.endswith('<locals>')
+    (remaining, _, _) = func.__qualname__.rpartition(".")
+    return not remaining.endswith("<locals>")
 
 
-TimestampStyle = Literal['f', 'F', 'd', 'D', 't', 'T', 's', 'S', 'R']
+TimestampStyle = Literal["f", "F", "d", "D", "t", "T", "s", "S", "R"]
 
 
 def format_dt(dt: datetime.datetime, /, style: Optional[TimestampStyle] = None) -> str:
@@ -1283,29 +1300,31 @@ def format_dt(dt: datetime.datetime, /, style: Optional[TimestampStyle] = None) 
         The formatted string.
     """
     if style is None:
-        return f'<t:{int(dt.timestamp())}>'
-    return f'<t:{int(dt.timestamp())}:{style}>'
+        return f"<t:{int(dt.timestamp())}>"
+    return f"<t:{int(dt.timestamp())}:{style}>"
 
 
 def is_docker() -> bool:
-    path = '/proc/self/cgroup'
-    return os.path.exists('/.dockerenv') or (os.path.isfile(path) and any('docker' in line for line in open(path)))
+    path = "/proc/self/cgroup"
+    return os.path.exists("/.dockerenv") or (
+        os.path.isfile(path) and any("docker" in line for line in open(path))
+    )
 
 
 def stream_supports_colour(stream: Any) -> bool:
-    is_a_tty = hasattr(stream, 'isatty') and stream.isatty()
+    is_a_tty = hasattr(stream, "isatty") and stream.isatty()
 
     # Pycharm and Vscode support colour in their inbuilt editors
-    if 'PYCHARM_HOSTED' in os.environ or os.environ.get('TERM_PROGRAM') == 'vscode':
+    if "PYCHARM_HOSTED" in os.environ or os.environ.get("TERM_PROGRAM") == "vscode":
         return is_a_tty
 
-    if sys.platform != 'win32':
+    if sys.platform != "win32":
         # Docker does not consistently have a tty attached to it
         return is_a_tty or is_docker()
 
     # ANSICON checks for things like ConEmu
     # WT_SESSION checks if this is Windows Terminal
-    return is_a_tty and ('ANSICON' in os.environ or 'WT_SESSION' in os.environ)
+    return is_a_tty and ("ANSICON" in os.environ or "WT_SESSION" in os.environ)
 
 
 class _ColourFormatter(logging.Formatter):
@@ -1319,17 +1338,17 @@ class _ColourFormatter(logging.Formatter):
     # 1 means bold, 2 means dim, 0 means reset, and 4 means underline.
 
     LEVEL_COLOURS = [
-        (logging.DEBUG, '\x1b[40;1m'),
-        (logging.INFO, '\x1b[34;1m'),
-        (logging.WARNING, '\x1b[33;1m'),
-        (logging.ERROR, '\x1b[31m'),
-        (logging.CRITICAL, '\x1b[41m'),
+        (logging.DEBUG, "\x1b[40;1m"),
+        (logging.INFO, "\x1b[34;1m"),
+        (logging.WARNING, "\x1b[33;1m"),
+        (logging.ERROR, "\x1b[31m"),
+        (logging.CRITICAL, "\x1b[41m"),
     ]
 
     FORMATS = {
         level: logging.Formatter(
-            f'\x1b[30;1m%(asctime)s\x1b[0m {colour}%(levelname)-8s\x1b[0m \x1b[35m%(name)s\x1b[0m %(message)s',
-            '%Y-%m-%d %H:%M:%S',
+            f"\x1b[30;1m%(asctime)s\x1b[0m {colour}%(levelname)-8s\x1b[0m \x1b[35m%(name)s\x1b[0m %(message)s",
+            "%Y-%m-%d %H:%M:%S",
         )
         for level, colour in LEVEL_COLOURS
     }
@@ -1342,7 +1361,7 @@ class _ColourFormatter(logging.Formatter):
         # Override the traceback to always print in red
         if record.exc_info:
             text = formatter.formatException(record.exc_info)
-            record.exc_text = f'\x1b[31m{text}\x1b[0m'
+            record.exc_text = f"\x1b[31m{text}\x1b[0m"
 
         output = formatter.format(record)
 
@@ -1396,13 +1415,15 @@ def setup_logging(
         if isinstance(handler, logging.StreamHandler) and stream_supports_colour(handler.stream):
             formatter = _ColourFormatter()
         else:
-            dt_fmt = '%Y-%m-%d %H:%M:%S'
-            formatter = logging.Formatter('[{asctime}] [{levelname:<8}] {name}: {message}', dt_fmt, style='{')
+            dt_fmt = "%Y-%m-%d %H:%M:%S"
+            formatter = logging.Formatter(
+                "[{asctime}] [{levelname:<8}] {name}: {message}", dt_fmt, style="{"
+            )
 
     if root:
         logger = logging.getLogger()
     else:
-        library, _, _ = __name__.partition('.')
+        library, _, _ = __name__.partition(".")
         logger = logging.getLogger(library)
 
     handler.setFormatter(formatter)
@@ -1413,47 +1434,49 @@ def setup_logging(
 def _shorten(
     input: str,
     *,
-    _wrapper: TextWrapper = TextWrapper(width=100, max_lines=1, replace_whitespace=True, placeholder='…'),
+    _wrapper: TextWrapper = TextWrapper(
+        width=100, max_lines=1, replace_whitespace=True, placeholder="…"
+    ),
 ) -> str:
     try:
         # split on the first double newline since arguments may appear after that
-        input, _ = re.split(r'\n\s*\n', input, maxsplit=1)
+        input, _ = re.split(r"\n\s*\n", input, maxsplit=1)
     except ValueError:
         pass
-    return _wrapper.fill(' '.join(input.strip().split()))
+    return _wrapper.fill(" ".join(input.strip().split()))
 
 
-CAMEL_CASE_REGEX = re.compile(r'(?<!^)(?=[A-Z])')
+CAMEL_CASE_REGEX = re.compile(r"(?<!^)(?=[A-Z])")
 
 
 def _to_kebab_case(text: str) -> str:
-    return CAMEL_CASE_REGEX.sub('-', text).lower()
+    return CAMEL_CASE_REGEX.sub("-", text).lower()
 
 
-def _human_join(seq: Sequence[str], /, *, delimiter: str = ', ', final: str = 'or') -> str:
+def _human_join(seq: Sequence[str], /, *, delimiter: str = ", ", final: str = "or") -> str:
     size = len(seq)
     if size == 0:
-        return ''
+        return ""
 
     if size == 1:
         return seq[0]
 
     if size == 2:
-        return f'{seq[0]} {final} {seq[1]}'
+        return f"{seq[0]} {final} {seq[1]}"
 
-    return delimiter.join(seq[:-1]) + f' {final} {seq[-1]}'
+    return delimiter.join(seq[:-1]) + f" {final} {seq[-1]}"
 
 
 if _ZSTD_SOURCE is not None:
 
     class _ZstdDecompressionContext:
-        __slots__ = ('decompressor',)
+        __slots__ = ("decompressor",)
 
-        COMPRESSION_TYPE: str = 'zstd-stream'
+        COMPRESSION_TYPE: str = "zstd-stream"
 
         def __init__(self) -> None:
             self.decompressor = ZstdDecompressor()
-            if _ZSTD_SOURCE == 'zstandard':
+            if _ZSTD_SOURCE == "zstandard":
                 # The default API for zstandard requires a size hint when
                 # the size is not included in the zstandard frame.
                 # This constructs an instance of zstandard.ZstdDecompressionObj
@@ -1462,15 +1485,15 @@ if _ZSTD_SOURCE is not None:
 
         def decompress(self, data: bytes, /) -> str | None:
             # Each WS message is a complete gateway message
-            return self.decompressor.decompress(data).decode('utf-8')
+            return self.decompressor.decompress(data).decode("utf-8")
 
     _ActiveDecompressionContext: Type[_DecompressionContext] = _ZstdDecompressionContext
 else:
 
     class _ZlibDecompressionContext:
-        __slots__ = ('context', 'buffer')
+        __slots__ = ("context", "buffer")
 
-        COMPRESSION_TYPE: str = 'zlib-stream'
+        COMPRESSION_TYPE: str = "zlib-stream"
 
         def __init__(self) -> None:
             self.buffer: bytearray = bytearray()
@@ -1480,13 +1503,13 @@ else:
             self.buffer.extend(data)
 
             # Check whether ending is Z_SYNC_FLUSH
-            if len(data) < 4 or data[-4:] != b'\x00\x00\xff\xff':
+            if len(data) < 4 or data[-4:] != b"\x00\x00\xff\xff":
                 return
 
             msg = self.context.decompress(self.buffer)
             self.buffer = bytearray()
 
-            return msg.decode('utf-8')
+            return msg.decode("utf-8")
 
     _ActiveDecompressionContext: Type[_DecompressionContext] = _ZlibDecompressionContext
 
@@ -1508,37 +1531,37 @@ def _format_call_duration(duration: datetime.timedelta) -> str:
     threshold_M = 10.5
 
     if seconds < threshold_s:
-        formatted = 'a few seconds'
+        formatted = "a few seconds"
     elif seconds < (threshold_m * minutes_s):
         minutes = round(seconds / minutes_s)
         if minutes == 1:
-            formatted = 'a minute'
+            formatted = "a minute"
         else:
-            formatted = f'{minutes} minutes'
+            formatted = f"{minutes} minutes"
     elif seconds < (threshold_h * hours_s):
         hours = round(seconds / hours_s)
         if hours == 1:
-            formatted = 'an hour'
+            formatted = "an hour"
         else:
-            formatted = f'{hours} hours'
+            formatted = f"{hours} hours"
     elif seconds < (threshold_d * days_s):
         days = round(seconds / days_s)
         if days == 1:
-            formatted = 'a day'
+            formatted = "a day"
         else:
-            formatted = f'{days} days'
+            formatted = f"{days} days"
     elif seconds < (threshold_M * months_s):
         months = round(seconds / months_s)
         if months == 1:
-            formatted = 'a month'
+            formatted = "a month"
         else:
-            formatted = f'{months} months'
+            formatted = f"{months} months"
     else:
         years = round(seconds / years_s)
         if years == 1:
-            formatted = 'a year'
+            formatted = "a year"
         else:
-            formatted = f'{years} years'
+            formatted = f"{years} years"
 
     return formatted
 
@@ -1547,8 +1570,8 @@ class _RawReprMixin:
     __slots__: Tuple[str, ...] = ()
 
     def __repr__(self) -> str:
-        value = ' '.join(f'{attr}={getattr(self, attr)!r}' for attr in self.__slots__)
-        return f'<{self.__class__.__name__} {value}>'
+        value = " ".join(f"{attr}={getattr(self, attr)!r}" for attr in self.__slots__)
+        return f"<{self.__class__.__name__} {value}>"
 
 
 # `inspect.iscoroutinefunction()` only became equivalent to (now deprecated) `asyncio.iscoroutinefunction()` in Python 3.12

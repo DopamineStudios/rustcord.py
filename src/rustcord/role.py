@@ -33,8 +33,8 @@ from .utils import snowflake_time, _bytes_to_base64_data, _get_as_snowflake, MIS
 from .flags import RoleFlags
 
 __all__ = (
-    'RoleTags',
-    'Role',
+    "RoleTags",
+    "Role",
 )
 
 if TYPE_CHECKING:
@@ -73,26 +73,28 @@ class RoleTags:
     """
 
     __slots__ = (
-        'bot_id',
-        'integration_id',
-        '_premium_subscriber',
-        '_available_for_purchase',
-        'subscription_listing_id',
-        '_guild_connections',
+        "bot_id",
+        "integration_id",
+        "_premium_subscriber",
+        "_available_for_purchase",
+        "subscription_listing_id",
+        "_guild_connections",
     )
 
     def __init__(self, data: RoleTagPayload):
-        self.bot_id: Optional[int] = _get_as_snowflake(data, 'bot_id')
-        self.integration_id: Optional[int] = _get_as_snowflake(data, 'integration_id')
-        self.subscription_listing_id: Optional[int] = _get_as_snowflake(data, 'subscription_listing_id')
+        self.bot_id: Optional[int] = _get_as_snowflake(data, "bot_id")
+        self.integration_id: Optional[int] = _get_as_snowflake(data, "integration_id")
+        self.subscription_listing_id: Optional[int] = _get_as_snowflake(
+            data, "subscription_listing_id"
+        )
 
         # NOTE: The API returns "null" for this if it's valid, which corresponds to None.
         # This is different from other fields where "null" means "not there".
         # So in this case, a value of None is the same as True.
         # Which means we would need a different sentinel.
-        self._premium_subscriber: bool = data.get('premium_subscriber', MISSING) is None
-        self._available_for_purchase: bool = data.get('available_for_purchase', MISSING) is None
-        self._guild_connections: bool = data.get('guild_connections', MISSING) is None
+        self._premium_subscriber: bool = data.get("premium_subscriber", MISSING) is None
+        self._available_for_purchase: bool = data.get("available_for_purchase", MISSING) is None
+        self._guild_connections: bool = data.get("guild_connections", MISSING) is None
 
     def is_bot_managed(self) -> bool:
         """:class:`bool`: Whether the role is associated with a bot."""
@@ -122,8 +124,8 @@ class RoleTags:
 
     def __repr__(self) -> str:
         return (
-            f'<RoleTags bot_id={self.bot_id} integration_id={self.integration_id} '
-            f'premium_subscriber={self.is_premium_subscriber()}>'
+            f"<RoleTags bot_id={self.bot_id} integration_id={self.integration_id} "
+            f"premium_subscriber={self.is_premium_subscriber()}>"
         )
 
 
@@ -208,42 +210,42 @@ class Role(Hashable):
     """
 
     __slots__ = (
-        'id',
-        'name',
-        '_permissions',
-        '_colour',
-        'position',
-        '_icon',
-        'unicode_emoji',
-        'managed',
-        'mentionable',
-        'hoist',
-        'guild',
-        'tags',
-        '_flags',
-        '_state',
-        '_secondary_colour',
-        '_tertiary_colour',
+        "id",
+        "name",
+        "_permissions",
+        "_colour",
+        "position",
+        "_icon",
+        "unicode_emoji",
+        "managed",
+        "mentionable",
+        "hoist",
+        "guild",
+        "tags",
+        "_flags",
+        "_state",
+        "_secondary_colour",
+        "_tertiary_colour",
     )
 
     def __init__(self, *, guild: Guild, state: ConnectionState, data: RolePayload):
         self.guild: Guild = guild
         self._state: ConnectionState = state
-        self.id: int = int(data['id'])
+        self.id: int = int(data["id"])
         self._update(data)
 
     def __str__(self) -> str:
         return self.name
 
     def __repr__(self) -> str:
-        return f'<Role id={self.id} name={self.name!r}>'
+        return f"<Role id={self.id} name={self.name!r}>"
 
     def __lt__(self, other: object) -> bool:
         if not isinstance(other, Role) or not isinstance(self, Role):
             return NotImplemented
 
         if self.guild != other.guild:
-            raise RuntimeError('cannot compare roles from two different guilds.')
+            raise RuntimeError("cannot compare roles from two different guilds.")
 
         # the @everyone role is always the lowest role in hierarchy
         guild_id = self.guild.id
@@ -275,23 +277,23 @@ class Role(Hashable):
         return not r
 
     def _update(self, data: RolePayload):
-        colors = data.get('colors', {})
-        self.name: str = data['name']
-        self._permissions: int = int(data.get('permissions', 0))
-        self.position: int = data.get('position', 0)
-        self._colour: int = colors.get('primary_color', 0)
-        self.hoist: bool = data.get('hoist', False)
-        self._icon: Optional[str] = data.get('icon')
-        self.unicode_emoji: Optional[str] = data.get('unicode_emoji')
-        self.managed: bool = data.get('managed', False)
-        self.mentionable: bool = data.get('mentionable', False)
+        colors = data.get("colors", {})
+        self.name: str = data["name"]
+        self._permissions: int = int(data.get("permissions", 0))
+        self.position: int = data.get("position", 0)
+        self._colour: int = colors.get("primary_color", 0)
+        self.hoist: bool = data.get("hoist", False)
+        self._icon: Optional[str] = data.get("icon")
+        self.unicode_emoji: Optional[str] = data.get("unicode_emoji")
+        self.managed: bool = data.get("managed", False)
+        self.mentionable: bool = data.get("mentionable", False)
         self.tags: Optional[RoleTags]
-        self._flags: int = data.get('flags', 0)
-        self._secondary_colour = colors.get('secondary_color', None)
-        self._tertiary_colour = colors.get('tertiary_color', None)
+        self._flags: int = data.get("flags", 0)
+        self._secondary_colour = colors.get("secondary_color", None)
+        self._tertiary_colour = colors.get("tertiary_color", None)
 
         try:
-            self.tags = RoleTags(data['tags'])  # pyright: ignore[reportTypedDictNotRequiredAccess]
+            self.tags = RoleTags(data["tags"])  # pyright: ignore[reportTypedDictNotRequiredAccess]
         except KeyError:
             self.tags = None
 
@@ -326,7 +328,11 @@ class Role(Hashable):
         .. versionadded:: 2.0
         """
         me = self.guild.me
-        return not self.is_default() and not self.managed and (me.top_role > self or me.id == self.guild.owner_id)
+        return (
+            not self.is_default()
+            and not self.managed
+            and (me.top_role > self or me.id == self.guild.owner_id)
+        )
 
     @property
     def secondary_colour(self) -> Optional[Colour]:
@@ -389,7 +395,7 @@ class Role(Hashable):
         """
         if self._icon is None:
             return None
-        return Asset._from_icon(self._state, self.id, self._icon, path='role')
+        return Asset._from_icon(self._state, self.id, self._icon, path="role")
 
     @property
     def display_icon(self) -> Optional[Union[Asset, str]]:
@@ -407,7 +413,7 @@ class Role(Hashable):
     @property
     def mention(self) -> str:
         """:class:`str`: Returns a string that allows you to mention a role."""
-        return f'<@&{self.id}>'
+        return f"<@&{self.id}>"
 
     @property
     def members(self) -> List[Member]:
@@ -429,10 +435,10 @@ class Role(Hashable):
 
     async def _move(self, position: int, reason: Optional[str]) -> None:
         if position <= 0:
-            raise ValueError('Cannot move role to position 0 or below')
+            raise ValueError("Cannot move role to position 0 or below")
 
         if self.is_default():
-            raise ValueError('Cannot move default role')
+            raise ValueError("Cannot move default role")
 
         if self.position == position:
             return  # Save discord the extra request.
@@ -440,14 +446,18 @@ class Role(Hashable):
         http = self._state.http
 
         change_range = range(min(self.position, position), max(self.position, position) + 1)
-        roles = [r.id for r in self.guild.roles[1:] if r.position in change_range and r.id != self.id]
+        roles = [
+            r.id for r in self.guild.roles[1:] if r.position in change_range and r.id != self.id
+        ]
 
         if self.position > position:
             roles.insert(0, self.id)
         else:
             roles.append(self.id)
 
-        payload: List[RolePositionUpdate] = [{'id': z[0], 'position': z[1]} for z in zip(roles, change_range)]
+        payload: List[RolePositionUpdate] = [
+            {"id": z[0], "position": z[1]} for z in zip(roles, change_range)
+        ]
         await http.move_role_position(self.guild.id, payload, reason=reason)
 
     async def edit(
@@ -551,50 +561,50 @@ class Role(Hashable):
 
         if colour is not MISSING:
             if isinstance(colour, int):
-                colours['primary_color'] = colour
+                colours["primary_color"] = colour
             else:
-                colours['primary_color'] = colour.value
+                colours["primary_color"] = colour.value
 
         if name is not MISSING:
-            payload['name'] = name
+            payload["name"] = name
 
         if permissions is not MISSING:
-            payload['permissions'] = permissions.value
+            payload["permissions"] = permissions.value
 
         if hoist is not MISSING:
-            payload['hoist'] = hoist
+            payload["hoist"] = hoist
 
         if display_icon is not MISSING:
-            payload['icon'] = None
-            payload['unicode_emoji'] = None
+            payload["icon"] = None
+            payload["unicode_emoji"] = None
             if isinstance(display_icon, bytes):
-                payload['icon'] = _bytes_to_base64_data(display_icon)
+                payload["icon"] = _bytes_to_base64_data(display_icon)
             else:
-                payload['unicode_emoji'] = display_icon
+                payload["unicode_emoji"] = display_icon
 
         if mentionable is not MISSING:
-            payload['mentionable'] = mentionable
+            payload["mentionable"] = mentionable
 
         actual_secondary_colour = secondary_colour or secondary_color
         actual_tertiary_colour = tertiary_colour or tertiary_color
 
         if actual_secondary_colour is not MISSING:
             if actual_secondary_colour is None:
-                colours['secondary_color'] = None
+                colours["secondary_color"] = None
             elif isinstance(actual_secondary_colour, int):
-                colours['secondary_color'] = actual_secondary_colour
+                colours["secondary_color"] = actual_secondary_colour
             else:
-                colours['secondary_color'] = actual_secondary_colour.value
+                colours["secondary_color"] = actual_secondary_colour.value
         if actual_tertiary_colour is not MISSING:
             if actual_tertiary_colour is None:
-                colours['tertiary_color'] = None
+                colours["tertiary_color"] = None
             elif isinstance(actual_tertiary_colour, int):
-                colours['tertiary_color'] = actual_tertiary_colour
+                colours["tertiary_color"] = actual_tertiary_colour
             else:
-                colours['tertiary_color'] = actual_tertiary_colour.value
+                colours["tertiary_color"] = actual_tertiary_colour.value
 
         if colours:
-            payload['colors'] = colours
+            payload["colors"] = colours
         data = await self._state.http.edit_role(self.guild.id, self.id, reason=reason, **payload)
         return Role(guild=self.guild, data=data, state=self._state)
 
@@ -670,7 +680,7 @@ class Role(Hashable):
             A list of all the roles in the guild.
         """
         if sum(bool(a) for a in (beginning, end, above, below)) > 1:
-            raise TypeError('Only one of [beginning, end, above, below] can be used.')
+            raise TypeError("Only one of [beginning, end, above, below] can be used.")
 
         target = above or below
         guild = self.guild
@@ -678,11 +688,11 @@ class Role(Hashable):
 
         if target:
             if target not in guild_roles:
-                raise ValueError('Target role is from a different guild')
+                raise ValueError("Target role is from a different guild")
             if above == guild.default_role:
-                raise ValueError('Role cannot be moved below the default role')
+                raise ValueError("Role cannot be moved below the default role")
             if self == target:
-                raise ValueError('Target role cannot be itself')
+                raise ValueError("Target role cannot be itself")
 
         roles = [r for r in guild_roles if r != self]
         if beginning:
@@ -697,7 +707,9 @@ class Role(Hashable):
             index = guild_roles.index(self)
         roles.insert(max((index + offset), 1), self)
 
-        payload: List[RolePositionUpdate] = [{'id': role.id, 'position': idx} for idx, role in enumerate(roles)]
+        payload: List[RolePositionUpdate] = [
+            {"id": role.id, "position": idx} for idx, role in enumerate(roles)
+        ]
         await self._state.http.move_role_position(guild.id, payload, reason=reason)
 
     async def delete(self, *, reason: Optional[str] = None) -> None:

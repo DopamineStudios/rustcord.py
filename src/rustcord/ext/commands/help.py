@@ -93,13 +93,13 @@ if TYPE_CHECKING:
 
 
 __all__ = (
-    'Paginator',
-    'HelpCommand',
-    'DefaultHelpCommand',
-    'MinimalHelpCommand',
+    "Paginator",
+    "HelpCommand",
+    "DefaultHelpCommand",
+    "MinimalHelpCommand",
 )
 
-FuncT = TypeVar('FuncT', bound=Callable[..., Any])
+FuncT = TypeVar("FuncT", bound=Callable[..., Any])
 
 MISSING: Any = discord.utils.MISSING
 
@@ -148,7 +148,11 @@ class Paginator:
     """
 
     def __init__(
-        self, prefix: Optional[str] = '```', suffix: Optional[str] = '```', max_size: int = 2000, linesep: str = '\n'
+        self,
+        prefix: Optional[str] = "```",
+        suffix: Optional[str] = "```",
+        max_size: int = 2000,
+        linesep: str = "\n",
     ) -> None:
         self.prefix: Optional[str] = prefix
         self.suffix: Optional[str] = suffix
@@ -178,7 +182,7 @@ class Paginator:
     def _linesep_len(self) -> int:
         return len(self.linesep)
 
-    def add_line(self, line: str = '', *, empty: bool = False) -> None:
+    def add_line(self, line: str = "", *, empty: bool = False) -> None:
         """Adds a line to the current page.
 
         If the line exceeds the :attr:`max_size` then an exception
@@ -198,7 +202,7 @@ class Paginator:
         """
         max_page_size = self.max_size - self._prefix_len - self._suffix_len - 2 * self._linesep_len
         if len(line) > max_page_size:
-            raise RuntimeError(f'Line exceeds maximum page size {max_page_size}')
+            raise RuntimeError(f"Line exceeds maximum page size {max_page_size}")
 
         if self._count + len(line) + self._linesep_len > self.max_size - self._suffix_len:
             self.close_page()
@@ -207,7 +211,7 @@ class Paginator:
         self._current_page.append(line)
 
         if empty:
-            self._current_page.append('')
+            self._current_page.append("")
             self._count += self._linesep_len
 
     def close_page(self) -> None:
@@ -234,14 +238,16 @@ class Paginator:
         if len(self._current_page) > (0 if self.prefix is None else 1):
             # Render and include current page without closing
             current_page = self.linesep.join(
-                [*self._current_page, self.suffix] if self.suffix is not None else self._current_page
+                [*self._current_page, self.suffix]
+                if self.suffix is not None
+                else self._current_page
             )
             return [*self._pages, current_page]
 
         return self._pages
 
     def __repr__(self) -> str:
-        fmt = '<Paginator prefix: {0.prefix!r} suffix: {0.suffix!r} linesep: {0.linesep!r} max_size: {0.max_size} count: {0._count}>'
+        fmt = "<Paginator prefix: {0.prefix!r} suffix: {0.suffix!r} linesep: {0.linesep!r} max_size: {0.max_size} count: {0._count}>"
         return fmt.format(self)
 
 
@@ -255,16 +261,20 @@ class _HelpCommandImpl(Command):
         super().__init__(inject.command_callback, *args, **kwargs)
         self._original: HelpCommand = inject
         self._injected: HelpCommand = inject
-        self.params: Dict[str, Parameter] = get_signature_parameters(inject.command_callback, globals(), skip_parameters=1)
+        self.params: Dict[str, Parameter] = get_signature_parameters(
+            inject.command_callback, globals(), skip_parameters=1
+        )
 
     async def prepare(self, ctx: Context[Any]) -> None:
         self._injected = injected = self._original.copy()
         injected.context = ctx
         self.callback = injected.command_callback
-        self.params = get_signature_parameters(injected.command_callback, globals(), skip_parameters=1)
+        self.params = get_signature_parameters(
+            injected.command_callback, globals(), skip_parameters=1
+        )
 
         on_error = injected.on_help_command_error
-        if not hasattr(on_error, '__help_command_not_overridden__'):
+        if not hasattr(on_error, "__help_command_not_overridden__"):
             if self.cog is not None:
                 self.on_error = self._on_error_cog_implementation
             else:
@@ -282,7 +292,9 @@ class _HelpCommandImpl(Command):
         finally:
             self.cog = original_cog
 
-    async def _on_error_cog_implementation(self, _, ctx: Context[BotT], error: CommandError) -> None:
+    async def _on_error_cog_implementation(
+        self, _, ctx: Context[BotT], error: CommandError
+    ) -> None:
         await self._injected.on_help_command_error(ctx, error)
 
     def _inject_into_cog(self, cog: Cog) -> None:
@@ -300,7 +312,10 @@ class _HelpCommandImpl(Command):
 
         # Ditto here
         def wrapped_walk_commands(
-            *, _original: Callable[[], Generator[Command[Any, ..., Any], None, None]] = cog.walk_commands
+            *,
+            _original: Callable[
+                [], Generator[Command[Any, ..., Any], None, None]
+            ] = cog.walk_commands,
         ):
             yield from _original()
             yield self
@@ -365,13 +380,13 @@ class HelpCommand:
     """
 
     MENTION_TRANSFORMS = {
-        '@everyone': '@\u200beveryone',
-        '@here': '@\u200bhere',
-        r'<@!?[0-9]{17,22}>': '@deleted-user',
-        r'<@&[0-9]{17,22}>': '@deleted-role',
+        "@everyone": "@\u200beveryone",
+        "@here": "@\u200bhere",
+        r"<@!?[0-9]{17,22}>": "@deleted-user",
+        r"<@&[0-9]{17,22}>": "@deleted-role",
     }
 
-    MENTION_PATTERN = re.compile('|'.join(MENTION_TRANSFORMS.keys()))
+    MENTION_PATTERN = re.compile("|".join(MENTION_TRANSFORMS.keys()))
 
     if TYPE_CHECKING:
         __original_kwargs__: Dict[str, Any]
@@ -394,11 +409,11 @@ class HelpCommand:
         return self
 
     def __init__(self, **options: Unpack[_HelpCommandOptions]) -> None:
-        self.show_hidden: bool = options.pop('show_hidden', False)
-        self.verify_checks: Optional[bool] = options.pop('verify_checks', True)
-        self.command_attrs = attrs = options.pop('command_attrs', {})
-        attrs.setdefault('name', 'help')
-        attrs.setdefault('help', 'Shows this message')
+        self.show_hidden: bool = options.pop("show_hidden", False)
+        self.verify_checks: Optional[bool] = options.pop("verify_checks", True)
+        self.command_attrs = attrs = options.pop("command_attrs", {})
+        attrs.setdefault("name", "help")
+        attrs.setdefault("help", "Shows this message")
         self.context: Context[_Bot] = MISSING
         self._command_impl = _HelpCommandImpl(self, **self.command_attrs)
 
@@ -459,7 +474,9 @@ class HelpCommand:
     def get_bot_mapping(self) -> Dict[Optional[Cog], List[Command[Any, ..., Any]]]:
         """Retrieves the bot mapping passed to :meth:`send_bot_help`."""
         bot = self.context.bot
-        mapping: Dict[Optional[Cog], List[Command[Any, ..., Any]]] = {cog: cog.get_commands() for cog in bot.cogs.values()}
+        mapping: Dict[Optional[Cog], List[Command[Any, ..., Any]]] = {
+            cog: cog.get_commands() for cog in bot.cogs.values()
+        }
         mapping[None] = [c for c in bot.commands if c.cog is None]
         return mapping
 
@@ -507,20 +524,20 @@ class HelpCommand:
             if not parent.signature or parent.invoke_without_command:
                 entries.append(parent.name)
             else:
-                entries.append(parent.name + ' ' + parent.signature)
+                entries.append(parent.name + " " + parent.signature)
             parent = parent.parent  # type: ignore
-        parent_sig = ' '.join(reversed(entries))
+        parent_sig = " ".join(reversed(entries))
 
         if len(command.aliases) > 0:
-            aliases = '|'.join(command.aliases)
-            fmt = f'[{command.name}|{aliases}]'
+            aliases = "|".join(command.aliases)
+            fmt = f"[{command.name}|{aliases}]"
             if parent_sig:
-                fmt = parent_sig + ' ' + fmt
+                fmt = parent_sig + " " + fmt
             alias = fmt
         else:
-            alias = command.name if not parent_sig else parent_sig + ' ' + command.name
+            alias = command.name if not parent_sig else parent_sig + " " + command.name
 
-        return f'{self.context.clean_prefix}{alias} {command.signature}'
+        return f"{self.context.clean_prefix}{alias} {command.signature}"
 
     def remove_mentions(self, string: str, /) -> str:
         """Removes mentions from the string to prevent abuse.
@@ -538,7 +555,7 @@ class HelpCommand:
         """
 
         def replace(obj: re.Match, *, transforms: Dict[str, str] = self.MENTION_TRANSFORMS) -> str:
-            return transforms.get(obj.group(0), '@invalid')
+            return transforms.get(obj.group(0), "@invalid")
 
         return self.MENTION_PATTERN.sub(replace, string)
 
@@ -782,7 +799,9 @@ class HelpCommand:
         """
         pass
 
-    async def send_bot_help(self, mapping: Mapping[Optional[Cog], List[Command[Any, ..., Any]]], /) -> None:
+    async def send_bot_help(
+        self, mapping: Mapping[Optional[Cog], List[Command[Any, ..., Any]]], /
+    ) -> None:
         """|coro|
 
         Handles the implementation of the bot command page in the help command.
@@ -921,7 +940,9 @@ class HelpCommand:
         """
         return None
 
-    async def prepare_help_command(self, ctx: Context[BotT], command: Optional[str] = None, /) -> None:
+    async def prepare_help_command(
+        self, ctx: Context[BotT], command: Optional[str] = None, /
+    ) -> None:
         """|coro|
 
         A low level method that can be used to prepare the help command
@@ -949,7 +970,9 @@ class HelpCommand:
         """
         pass
 
-    async def command_callback(self, ctx: Context[BotT], /, *, command: Optional[str] = None) -> None:
+    async def command_callback(
+        self, ctx: Context[BotT], /, *, command: Optional[str] = None
+    ) -> None:
         """|coro|
 
         The actual implementation of the help command.
@@ -991,7 +1014,7 @@ class HelpCommand:
         # Since we want to have detailed errors when someone
         # passes an invalid subcommand, we need to walk through
         # the command group chain ourselves.
-        keys = command.split(' ')
+        keys = command.split(" ")
         cmd = bot.all_commands.get(keys[0])
         if cmd is None:
             string = await maybe_coro(self.command_not_found, self.remove_mentions(keys[0]))
@@ -1005,7 +1028,9 @@ class HelpCommand:
                 return await self.send_error_message(string)
             else:
                 if found is None:
-                    string = await maybe_coro(self.subcommand_not_found, cmd, self.remove_mentions(key))
+                    string = await maybe_coro(
+                        self.subcommand_not_found, cmd, self.remove_mentions(key)
+                    )
                     return await self.send_error_message(string)
                 cmd = found
 
@@ -1068,18 +1093,20 @@ class DefaultHelpCommand(HelpCommand):
     """
 
     def __init__(self, **options: Unpack[_DefaultHelpCommandOptions]) -> None:
-        self.width: int = options.pop('width', 80)
-        self.indent: int = options.pop('indent', 2)
-        self.sort_commands: bool = options.pop('sort_commands', True)
-        self.dm_help: Optional[bool] = options.pop('dm_help', False)
-        self.dm_help_threshold: int = options.pop('dm_help_threshold', 1000)
-        self.arguments_heading: str = options.pop('arguments_heading', 'Arguments:')
-        self.commands_heading: str = options.pop('commands_heading', 'Commands:')
-        self.default_argument_description: str = options.pop('default_argument_description', 'No description given')
-        self.no_category: str = options.pop('no_category', 'No Category')
-        self.show_parameter_descriptions: bool = options.pop('show_parameter_descriptions', True)
+        self.width: int = options.pop("width", 80)
+        self.indent: int = options.pop("indent", 2)
+        self.sort_commands: bool = options.pop("sort_commands", True)
+        self.dm_help: Optional[bool] = options.pop("dm_help", False)
+        self.dm_help_threshold: int = options.pop("dm_help_threshold", 1000)
+        self.arguments_heading: str = options.pop("arguments_heading", "Arguments:")
+        self.commands_heading: str = options.pop("commands_heading", "Commands:")
+        self.default_argument_description: str = options.pop(
+            "default_argument_description", "No description given"
+        )
+        self.no_category: str = options.pop("no_category", "No Category")
+        self.show_parameter_descriptions: bool = options.pop("show_parameter_descriptions", True)
 
-        paginator = options.pop('paginator', None)
+        paginator = options.pop("paginator", None)
         if paginator is None:
             self.paginator: Paginator = Paginator()
         else:
@@ -1095,15 +1122,15 @@ class DefaultHelpCommand(HelpCommand):
             ``text`` parameter is now positional-only.
         """
         if len(text) > self.width:
-            return text[: self.width - 3].rstrip() + '...'
+            return text[: self.width - 3].rstrip() + "..."
         return text
 
     def get_ending_note(self) -> str:
         """:class:`str`: Returns help command's ending note. This is mainly useful to override for i18n purposes."""
         command_name = self.invoked_with
         return (
-            f'Type {self.context.clean_prefix}{command_name} command for more info on a command.\n'
-            f'You can also type {self.context.clean_prefix}{command_name} category for more info on a category.'
+            f"Type {self.context.clean_prefix}{command_name} command for more info on a command.\n"
+            f"You can also type {self.context.clean_prefix}{command_name} category for more info on a category."
         )
 
     def get_command_signature(self, command: Command[Any, ..., Any], /) -> str:
@@ -1129,13 +1156,18 @@ class DefaultHelpCommand(HelpCommand):
 
         name = command.name
         if len(command.aliases) > 0:
-            aliases = '|'.join(command.aliases)
-            name = f'[{command.name}|{aliases}]'
+            aliases = "|".join(command.aliases)
+            name = f"[{command.name}|{aliases}]"
 
-        return f'{self.context.clean_prefix}{name}'
+        return f"{self.context.clean_prefix}{name}"
 
     def add_indented_commands(
-        self, commands: Sequence[Command[Any, ..., Any]], /, *, heading: str, max_size: Optional[int] = None
+        self,
+        commands: Sequence[Command[Any, ..., Any]],
+        /,
+        *,
+        heading: str,
+        max_size: Optional[int] = None,
     ) -> None:
         """Indents a list of commands after the specified heading.
 
@@ -1172,7 +1204,7 @@ class DefaultHelpCommand(HelpCommand):
         for command in commands:
             name = command.name
             width = max_size - (get_width(name) - len(name))
-            entry = f'{self.indent * " "}{name:<{width}} {command.short_doc}'
+            entry = f"{self.indent * ' '}{name:<{width}} {command.short_doc}"
             self.paginator.add_line(self.shorten_text(entry))
 
     def add_command_arguments(self, command: Command[Any, ..., Any], /) -> None:
@@ -1203,11 +1235,11 @@ class DefaultHelpCommand(HelpCommand):
         for argument in arguments:
             name = argument.displayed_name or argument.name
             width = max_size - (get_width(name) - len(name))
-            entry = f'{self.indent * " "}{name:<{width}} {argument.description or self.default_argument_description}'
+            entry = f"{self.indent * ' '}{name:<{width}} {argument.description or self.default_argument_description}"
             # we do not want to shorten the default value, if any.
             entry = self.shorten_text(entry)
             if argument.displayed_default is not None:
-                entry += f' (default: {argument.displayed_default})'
+                entry += f" (default: {argument.displayed_default})"
 
             self.paginator.add_line(entry)
 
@@ -1266,7 +1298,9 @@ class DefaultHelpCommand(HelpCommand):
         self.paginator.clear()
         await super().prepare_help_command(ctx, command)
 
-    async def send_bot_help(self, mapping: Mapping[Optional[Cog], List[Command[Any, ..., Any]]], /) -> None:
+    async def send_bot_help(
+        self, mapping: Mapping[Optional[Cog], List[Command[Any, ..., Any]]], /
+    ) -> None:
         ctx = self.context
         bot = ctx.bot
 
@@ -1274,11 +1308,11 @@ class DefaultHelpCommand(HelpCommand):
             # <description> portion
             self.paginator.add_line(bot.description, empty=True)
 
-        no_category = f'\u200b{self.no_category}:'
+        no_category = f"\u200b{self.no_category}:"
 
         def get_category(command, *, no_category=no_category):
             cog = command.cog
-            return cog.qualified_name + ':' if cog is not None else no_category
+            return cog.qualified_name + ":" if cog is not None else no_category
 
         filtered = await self.filter_commands(bot.commands, sort=True, key=get_category)
         max_size = self.get_max_size(filtered)
@@ -1286,7 +1320,9 @@ class DefaultHelpCommand(HelpCommand):
 
         # Now we can add the commands to the page.
         for category, commands in to_iterate:
-            commands = sorted(commands, key=lambda c: c.name) if self.sort_commands else list(commands)
+            commands = (
+                sorted(commands, key=lambda c: c.name) if self.sort_commands else list(commands)
+            )
             self.add_indented_commands(commands, heading=category, max_size=max_size)
 
         note = self.get_ending_note()
@@ -1363,14 +1399,14 @@ class MinimalHelpCommand(HelpCommand):
     """
 
     def __init__(self, **options: Unpack[_MinimalHelpCommandOptions]) -> None:
-        self.sort_commands: bool = options.pop('sort_commands', True)
-        self.commands_heading: str = options.pop('commands_heading', 'Commands')
-        self.dm_help: Optional[bool] = options.pop('dm_help', False)
-        self.dm_help_threshold: int = options.pop('dm_help_threshold', 1000)
-        self.aliases_heading: str = options.pop('aliases_heading', 'Aliases:')
-        self.no_category: str = options.pop('no_category', 'No Category')
+        self.sort_commands: bool = options.pop("sort_commands", True)
+        self.commands_heading: str = options.pop("commands_heading", "Commands")
+        self.dm_help: Optional[bool] = options.pop("dm_help", False)
+        self.dm_help_threshold: int = options.pop("dm_help_threshold", 1000)
+        self.aliases_heading: str = options.pop("aliases_heading", "Aliases:")
+        self.no_category: str = options.pop("no_category", "No Category")
 
-        paginator = options.pop('paginator', None)
+        paginator = options.pop("paginator", None)
         if paginator is None:
             self.paginator: Paginator = Paginator(suffix=None, prefix=None)
         else:
@@ -1402,12 +1438,12 @@ class MinimalHelpCommand(HelpCommand):
         """
         command_name = self.invoked_with
         return (
-            f'Use `{self.context.clean_prefix}{command_name} [command]` for more info on a command.\n'
-            f'You can also use `{self.context.clean_prefix}{command_name} [category]` for more info on a category.'
+            f"Use `{self.context.clean_prefix}{command_name} [command]` for more info on a command.\n"
+            f"You can also use `{self.context.clean_prefix}{command_name} [category]` for more info on a category."
         )
 
     def get_command_signature(self, command: Command[Any, ..., Any], /) -> str:
-        return f'{self.context.clean_prefix}{command.qualified_name} {command.signature}'
+        return f"{self.context.clean_prefix}{command.qualified_name} {command.signature}"
 
     def get_ending_note(self) -> str:
         """Return the help command's ending note. This is mainly useful to override for i18n purposes.
@@ -1419,9 +1455,11 @@ class MinimalHelpCommand(HelpCommand):
         :class:`str`
             The help command ending note.
         """
-        return ''
+        return ""
 
-    def add_bot_commands_formatting(self, commands: Sequence[Command[Any, ..., Any]], heading: str, /) -> None:
+    def add_bot_commands_formatting(
+        self, commands: Sequence[Command[Any, ..., Any]], heading: str, /
+    ) -> None:
         """Adds the minified bot heading with commands to the output.
 
         The formatting should be added to the :attr:`paginator`.
@@ -1442,8 +1480,8 @@ class MinimalHelpCommand(HelpCommand):
         """
         if commands:
             # U+2002 Middle Dot
-            joined = '\u2002'.join(c.name for c in commands)
-            self.paginator.add_line(f'__**{heading}**__')
+            joined = "\u2002".join(c.name for c in commands)
+            self.paginator.add_line(f"__**{heading}**__")
             self.paginator.add_line(joined)
 
     def add_subcommand_formatting(self, command: Command[Any, ..., Any], /) -> None:
@@ -1463,8 +1501,10 @@ class MinimalHelpCommand(HelpCommand):
         command: :class:`Command`
             The command to show information of.
         """
-        fmt = '{0}{1} \N{EN DASH} {2}' if command.short_doc else '{0}{1}'
-        self.paginator.add_line(fmt.format(self.context.clean_prefix, command.qualified_name, command.short_doc))
+        fmt = "{0}{1} \N{EN DASH} {2}" if command.short_doc else "{0}{1}"
+        self.paginator.add_line(
+            fmt.format(self.context.clean_prefix, command.qualified_name, command.short_doc)
+        )
 
     def add_aliases_formatting(self, aliases: Sequence[str], /) -> None:
         """Adds the formatting information on a command's aliases.
@@ -1485,7 +1525,7 @@ class MinimalHelpCommand(HelpCommand):
         aliases: Sequence[:class:`str`]
             A list of aliases to format.
         """
-        self.paginator.add_line(f'**{self.aliases_heading}** {", ".join(aliases)}', empty=True)
+        self.paginator.add_line(f"**{self.aliases_heading}** {', '.join(aliases)}", empty=True)
 
     def add_command_formatting(self, command: Command[Any, ..., Any], /) -> None:
         """A utility function to format commands and groups.
@@ -1531,7 +1571,9 @@ class MinimalHelpCommand(HelpCommand):
         self.paginator.clear()
         await super().prepare_help_command(ctx, command)
 
-    async def send_bot_help(self, mapping: Mapping[Optional[Cog], List[Command[Any, ..., Any]]], /) -> None:
+    async def send_bot_help(
+        self, mapping: Mapping[Optional[Cog], List[Command[Any, ..., Any]]], /
+    ) -> None:
         ctx = self.context
         bot = ctx.bot
 
@@ -1542,7 +1584,7 @@ class MinimalHelpCommand(HelpCommand):
         if note:
             self.paginator.add_line(note, empty=True)
 
-        no_category = f'\u200b{self.no_category}'
+        no_category = f"\u200b{self.no_category}"
 
         def get_category(command: Command[Any, ..., Any], *, no_category: str = no_category) -> str:
             cog = command.cog
@@ -1552,7 +1594,9 @@ class MinimalHelpCommand(HelpCommand):
         to_iterate = itertools.groupby(filtered, key=get_category)
 
         for category, commands in to_iterate:
-            commands = sorted(commands, key=lambda c: c.name) if self.sort_commands else list(commands)
+            commands = (
+                sorted(commands, key=lambda c: c.name) if self.sort_commands else list(commands)
+            )
             self.add_bot_commands_formatting(commands, category)
 
         note = self.get_ending_note()
@@ -1576,7 +1620,7 @@ class MinimalHelpCommand(HelpCommand):
 
         filtered = await self.filter_commands(cog.get_commands(), sort=self.sort_commands)
         if filtered:
-            self.paginator.add_line(f'**{cog.qualified_name} {self.commands_heading}**')
+            self.paginator.add_line(f"**{cog.qualified_name} {self.commands_heading}**")
             for command in filtered:
                 self.add_subcommand_formatting(command)
 
@@ -1596,7 +1640,7 @@ class MinimalHelpCommand(HelpCommand):
             if note:
                 self.paginator.add_line(note, empty=True)
 
-            self.paginator.add_line(f'**{self.commands_heading}**')
+            self.paginator.add_line(f"**{self.commands_heading}**")
             for command in filtered:
                 self.add_subcommand_formatting(command)
 
