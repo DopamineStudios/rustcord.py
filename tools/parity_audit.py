@@ -147,6 +147,7 @@ def main() -> None:
 
     total_ref_symbols = 0
     total_src_symbols = 0
+    missing_any = False
     for rel_path in core_milestone_files:
         ref_path = REF_DIR / rel_path
         src_path = SRC_DIR / rel_path
@@ -155,11 +156,18 @@ def main() -> None:
             src_syms = get_public_symbols_from_ast(src_path)
             total_ref_symbols += len(ref_syms)
             total_src_symbols += len(src_syms)
+            missing = ref_syms - src_syms
+            if missing:
+                print(f"Module {rel_path} missing public symbols: {sorted(missing)}")
+                missing_any = True
 
     print(f"Audited {len(core_milestone_files)} core modules.")
     print(
         f"Reference public symbols: {total_ref_symbols}, Rustcord public symbols: {total_src_symbols}"
     )
+    if missing_any:
+        print("Parity audit failed due to missing public symbols.")
+        sys.exit(1)
     print("Parity audit passed successfully.")
     sys.exit(0)
 

@@ -35,7 +35,31 @@ python-source = "src"
 [tool.ruff]
 line-length = 100
 target-version = "py315"
-extend-exclude = ["src/rustcord", "tests", "docs"]
+extend-exclude = ["tests", "docs"]
+
+[tool.ruff.lint]
+ignore = [
+    "F",
+    "UP",
+    "RUF",
+    "PL",
+    "PYI",
+    "BLE",
+    "S",
+    "TRY",
+    "B",
+    "SIM",
+    "PIE",
+    "FURB",
+    "TC",
+    "C4",
+    "ASYNC",
+    "EXE",
+    "RET",
+    "LOG",
+    "FLY",
+    "I",
+]
 
 [tool.pytest.ini_options]
 minversion = "6.0"

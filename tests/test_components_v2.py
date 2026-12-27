@@ -45,7 +45,9 @@ def test_components_v2_items():
     media_gallery = discord.ui.MediaGallery()
     assert media_gallery is not None
 
-    thumbnail = discord.ui.Thumbnail(media=discord.MediaGalleryItem("https://example.com/image.png"))
+    thumbnail = discord.ui.Thumbnail(
+        media=discord.MediaGalleryItem("https://example.com/image.png")
+    )
     assert thumbnail is not None
 
     file = discord.ui.File("attachment://file.txt")
@@ -78,3 +80,53 @@ async def test_webhook_and_interactions():
         assert sync_wh.token == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
     finally:
         await session.close()
+
+
+def test_layout_view_serialization():
+    view = discord.ui.View()
+    view.add_item(discord.ui.Button(label="Click", custom_id="btn_1"))
+    comps = view.to_components()
+    assert isinstance(comps, list)
+    assert len(comps) > 0
+
+
+def test_interaction_dispatch():
+    class MockState:
+        def __init__(self):
+            self.application_id = 123456789
+            self._command_tree = None
+            self.http = type(
+                "DummyHttp",
+                (),
+                {"_HTTPClient__session": None, "session": None, "proxy": None, "proxy_auth": None},
+            )()
+            self._view_store = type(
+                "Dummy",
+                (),
+                {
+                    "dispatch_view": lambda *args, **kwargs: None,
+                    "dispatch_modal": lambda *args, **kwargs: None,
+                },
+            )()
+
+        def _get_client(self):
+            return type("DummyClient", (), {"user": None})()
+
+        def dispatch(self, *args, **kwargs):
+            pass
+
+    state = MockState()
+    payload = {
+        "id": "123456789012345678",
+        "type": 3,
+        "token": "abcdef",
+        "version": 1,
+        "application_id": "123456789",
+        "data": {
+            "custom_id": "btn_1",
+            "component_type": 2,
+        },
+    }
+    interaction = discord.Interaction(data=payload, state=state)
+    assert interaction.id == 123456789012345678
+    assert interaction.type == discord.InteractionType.component

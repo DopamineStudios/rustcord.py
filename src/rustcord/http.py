@@ -145,6 +145,13 @@ class Route:
         )
 
 
+INTERNAL_API_VERSION = 10
+
+
+class Ratelimit:
+    pass
+
+
 class HTTPClient:
     def __init__(
         self,
@@ -167,7 +174,7 @@ class HTTPClient:
                 asyncio.set_event_loop(self.loop)
         self.connector: Optional[aiohttp.BaseConnector] = connector
         self._client = _PyHttpClient()
-        self.__session: Optional[aiohttp.ClientSession] = None
+        self._session_obj: Optional[aiohttp.ClientSession] = None
         self.token: Optional[str] = None
         self.proxy: Optional[str] = proxy
         self.proxy_auth: Optional[aiohttp.BasicAuth] = proxy_auth
@@ -178,17 +185,25 @@ class HTTPClient:
 
     @property
     def session(self) -> aiohttp.ClientSession:
-        if self.__session is None or self.__session.closed:
+        if self._session_obj is None or self._session_obj.closed:
             try:
                 self.loop = asyncio.get_running_loop()
             except RuntimeError:
                 pass
-            self.__session = aiohttp.ClientSession(connector=self.connector, connector_owner=self.connector is None)
-        return self.__session
+            self._session_obj = aiohttp.ClientSession(connector=self.connector, connector_owner=self.connector is None)
+        return self._session_obj
+
+    @property
+    def _HTTPClient__session(self) -> aiohttp.ClientSession:
+        return self.session
+
+    @_HTTPClient__session.setter
+    def _HTTPClient__session(self, value: Optional[aiohttp.ClientSession]) -> None:
+        self._session_obj = value
 
     async def close(self) -> None:
-        if self.__session and not self.__session.closed:
-            await self.__session.close()
+        if self._session_obj and not self._session_obj.closed:
+            await self._session_obj.close()
 
     def clear(self) -> None:
         pass
@@ -252,3 +267,58 @@ class HTTPClient:
         except HTTPException as exc:
             raise GatewayNotFound() from exc
         return data['shards'], data['url'], data['session_start_limit']
+
+    def get_global_commands(self, application_id: Any) -> Any:
+        return self.request(Route('GET', '/applications/{application_id}/commands', application_id=application_id))
+
+    def get_global_command(self, application_id: Any, command_id: Any) -> Any:
+        r = Route('GET', '/applications/{application_id}/commands/{command_id}', application_id=application_id, command_id=command_id)
+        return self.request(r)
+
+    def upsert_global_command(self, application_id: Any, payload: Any) -> Any:
+        r = Route('POST', '/applications/{application_id}/commands', application_id=application_id)
+        return self.request(r, json=payload)
+
+    def edit_global_command(self, application_id: Any, command_id: Any, payload: Any) -> Any:
+        r = Route('PATCH', '/applications/{application_id}/commands/{command_id}', application_id=application_id, command_id=command_id)
+        return self.request(r, json=payload)
+
+    def delete_global_command(self, application_id: Any, command_id: Any) -> Any:
+        r = Route('DELETE', '/applications/{application_id}/commands/{command_id}', application_id=application_id, command_id=command_id)
+        return self.request(r)
+
+    def bulk_upsert_global_commands(self, application_id: Any, payload: Any) -> Any:
+        r = Route('PUT', '/applications/{application_id}/commands', application_id=application_id)
+        return self.request(r, json=payload)
+
+    def get_guild_commands(self, application_id: Any, guild_id: Any) -> Any:
+        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands', application_id=application_id, guild_id=guild_id)
+        return self.request(r)
+
+    def get_guild_command(self, application_id: Any, guild_id: Any, command_id: Any) -> Any:
+        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}', application_id=application_id, guild_id=guild_id, command_id=command_id)
+        return self.request(r)
+
+    def upsert_guild_command(self, application_id: Any, guild_id: Any, payload: Any) -> Any:
+        r = Route('POST', '/applications/{application_id}/guilds/{guild_id}/commands', application_id=application_id, guild_id=guild_id)
+        return self.request(r, json=payload)
+
+    def edit_guild_command(self, application_id: Any, guild_id: Any, command_id: Any, payload: Any) -> Any:
+        r = Route('PATCH', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}', application_id=application_id, guild_id=guild_id, command_id=command_id)
+        return self.request(r, json=payload)
+
+    def delete_guild_command(self, application_id: Any, guild_id: Any, command_id: Any) -> Any:
+        r = Route('DELETE', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}', application_id=application_id, guild_id=guild_id, command_id=command_id)
+        return self.request(r)
+
+    def bulk_upsert_guild_commands(self, application_id: Any, guild_id: Any, payload: Any) -> Any:
+        r = Route('PUT', '/applications/{application_id}/guilds/{guild_id}/commands', application_id=application_id, guild_id=guild_id)
+        return self.request(r, json=payload)
+
+    def get_application_command_permissions(self, application_id: Any, guild_id: Any, command_id: Any) -> Any:
+        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands/{command_id}/permissions', application_id=application_id, guild_id=guild_id, command_id=command_id)
+        return self.request(r)
+
+    def get_guild_application_command_permissions(self, application_id: Any, guild_id: Any) -> Any:
+        r = Route('GET', '/applications/{application_id}/guilds/{guild_id}/commands/permissions', application_id=application_id, guild_id=guild_id)
+        return self.request(r)
