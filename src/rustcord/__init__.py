@@ -58,6 +58,7 @@ from .player import *
 from .oggparse import *
 from . import (
     utils as utils,
+    opus as opus,
     abc as abc,
     ui as ui,
     app_commands as app_commands,
@@ -67,6 +68,7 @@ from .embeds import *
 from .mentions import *
 from .shard import *
 from .audit_logs import *
+from .raw_models import *
 from .http import Route, HTTPClient
 from .team import *
 from .sticker import *
