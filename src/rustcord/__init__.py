@@ -52,6 +52,10 @@ from .sku import *
 from .widget import *
 from .object import *
 from .reaction import *
+from .voice_client import *
+from .opus import *
+from .player import *
+from .oggparse import *
 from . import (
     utils as utils,
     abc as abc,
