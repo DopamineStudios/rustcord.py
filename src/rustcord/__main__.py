@@ -48,7 +48,7 @@ def show_version() -> None:
     )
     if version_info.releaselevel != "final":
         try:
-            version = importlib.metadata.version("rustcord")
+            version = importlib.metadata.version("rustcord-py")
             if version:
                 entries.append(f"    - rustcord metadata: v{version}")
         except Exception:

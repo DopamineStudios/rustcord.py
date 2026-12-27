@@ -132,13 +132,29 @@ def main() -> None:
         Path("app_commands/namespace.py"),
         Path("app_commands/transformers.py"),
         Path("app_commands/translator.py"),
+        Path("__main__.py"),
+        Path("ext/tasks/__init__.py"),
+        Path("ext/commands/__init__.py"),
+        Path("ext/commands/_types.py"),
+        Path("ext/commands/bot.py"),
+        Path("ext/commands/cog.py"),
+        Path("ext/commands/context.py"),
+        Path("ext/commands/converter.py"),
+        Path("ext/commands/cooldowns.py"),
+        Path("ext/commands/core.py"),
+        Path("ext/commands/errors.py"),
+        Path("ext/commands/flags.py"),
+        Path("ext/commands/help.py"),
+        Path("ext/commands/hybrid.py"),
+        Path("ext/commands/parameters.py"),
+        Path("ext/commands/view.py"),
     }
 
     src_files = {
         p.relative_to(SRC_DIR)
         for p in SRC_DIR.rglob("*.py")
         if p.name != "__pycache__"
-        and (p.name in ("_types.py", "__init__.py") or not p.name.startswith("_"))
+        and (p.name in ("_types.py", "__init__.py", "__main__.py") or not p.name.startswith("_"))
     }
     unimplemented_core = core_milestone_files - src_files
     if unimplemented_core:
