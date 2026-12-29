@@ -51,6 +51,8 @@ Follow these steps to set up, initialise, build, and test `rustcord.py` locally 
 
 ## How it works
 
+> **Architectural Rationale:** `rustcord.py` adopts a deliberate **hybrid architecture**. Performance-critical bottlenecks—such as state caching, JSON deserialization, HTTP rate-limiting, and WebSocket network I/O—are implemented natively in Rust (`rustcord-core`) for maximum speed and minimal memory footprint. Meanwhile, the public API surface remains in Python to guarantee 100% drop-in compatibility with `discord.py`, full ecosystem integration, and familiar developer ergonomics.
+
 | Component | Role |
 |:----------|:-----------------------------------------------------------|
 | **Rust Core (`rustcord-core`)** | High-performance asynchronous engine written in Rust (`tokio`, `dashmap`, `parking_lot`, `reqwest`), handling WebSocket gateway sharding, raw JSON parsing (`serde_json`), and HTTP rate-limited requests natively. |
