@@ -8,7 +8,11 @@ import ast
 import sys
 from pathlib import Path
 
-REF_DIR = Path("/home/divyam/refs/discord.py/discord")
+REF_DIR = (
+    Path("vendor/discord.py/discord")
+    if Path("vendor/discord.py/discord").exists()
+    else Path("/home/divyam/refs/discord.py/discord")
+)
 SRC_DIR = Path("src/rustcord")
 
 

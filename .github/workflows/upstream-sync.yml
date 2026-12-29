@@ -1,0 +1,48 @@
+name: Upstream Sync Check
+
+on:
+  schedule:
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check latest discord.py release
+        run: |
+          git submodule update --remote vendor/discord.py
+          cd vendor/discord.py
+          LATEST_TAG=$(git describe --tags --abbrev=0)
+          echo "Latest upstream discord.py tag: $LATEST_TAG"
+          echo "LATEST_TAG=$LATEST_TAG" >> $GITHUB_ENV
+
+      - name: Check for changes
+        id: git-check
+        run: |
+          git status --porcelain
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "changes=true" >> $GITHUB_OUTPUT
+          else
+            echo "changes=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create Pull Request
+        if: steps.git-check.outputs.changes == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "chore: sync upstream discord.py reference (${{ env.LATEST_TAG }})"
+          branch: upstream-sync-${{ env.LATEST_TAG }}
+          title: "Upstream Sync: discord.py ${{ env.LATEST_TAG }}"
+          body: "Automated upstream synchronization update for `discord.py` reference tag `${{ env.LATEST_TAG }}`."
+          draft: true
