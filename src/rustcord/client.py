@@ -65,13 +65,7 @@ from .flags import ApplicationFlags, Intents
 from .gateway import *
 from .activity import ActivityTypes, BaseActivity, create_activity
 
-try:
-    from .voice_client import VoiceClient
-except ImportError, ModuleNotFoundError:
-
-    class VoiceClient:
-        warn_nacl = False
-        warn_dave = False
+from .voice_client import VoiceClient
 
 
 from .http import HTTPClient
@@ -81,19 +75,12 @@ from .utils import MISSING, time_snowflake, deprecated, _iscoroutinefunction
 from .object import Object
 from .backoff import ExponentialBackoff
 
-try:
-    from .webhook import Webhook
-except ImportError, ModuleNotFoundError:
-    Webhook = Any
+from .webhook import Webhook
 
 from .appinfo import AppInfo
 
-try:
-    from .ui.view import BaseView
-    from .ui.dynamic import DynamicItem
-except ImportError, ModuleNotFoundError:
-    BaseView = Any
-    DynamicItem = Any
+from .ui.view import BaseView
+from .ui.dynamic import DynamicItem
 from .stage_instance import StageInstance
 from .threads import Thread
 from .sticker import GuildSticker, StandardSticker, StickerPack, _sticker_factory

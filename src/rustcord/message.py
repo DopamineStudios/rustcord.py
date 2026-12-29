@@ -53,12 +53,7 @@ from .partial_emoji import PartialEmoji
 from .enums import InteractionType, MessageReferenceType, MessageType, ChannelType, try_enum
 from .errors import HTTPException
 
-try:
-    from .components import _component_factory
-except ImportError, ModuleNotFoundError:
-
-    def _component_factory(*args, **kwargs):
-        raise NotImplementedError("Components are part of Milestone 5")
+from .components import _component_factory
 
 
 from .embeds import Embed

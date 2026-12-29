@@ -1,5 +1,7 @@
 use pyo3::prelude::*;
-use rustcord_core::state::{ChannelData, GuildData, MemberData, MessageData, RoleData, StateStore, UserData};
+use rustcord_core::state::{
+    ChannelData, GuildData, MemberData, MessageData, RoleData, StateStore, UserData,
+};
 use std::sync::Arc;
 
 #[pyclass(subclass, module = "rustcord._rustcord", name = "StateStore")]
@@ -22,88 +24,250 @@ impl PyStateStore {
         self.inner.clear();
     }
 
-    fn add_user_raw(&self, id: u64, username: String, discriminator: String, bot: bool) {
+    #[pyo3(signature = (id, username, discriminator, bot, global_name = None, avatar = None, system = false, public_flags = 0))]
+    fn add_user_raw(
+        &self,
+        id: u64,
+        username: String,
+        discriminator: String,
+        bot: bool,
+        global_name: Option<String>,
+        avatar: Option<String>,
+        system: bool,
+        public_flags: u64,
+    ) {
         self.inner.add_user(UserData {
             id,
             username,
             discriminator,
-            global_name: None,
-            avatar: None,
+            global_name,
+            avatar,
             bot,
-            system: false,
-            public_flags: 0,
+            system,
+            public_flags,
         });
     }
 
-    fn add_guild_raw(&self, id: u64, name: String, owner_id: u64) {
+    fn remove_user(&self, id: u64) {
+        self.inner.remove_user(id);
+    }
+
+    fn get_user(&self, py: Python<'_>, id: u64) -> Option<PyUser> {
+        let store = Py::new(py, self.clone()).ok()?;
+        self.inner.get_user(id).map(|_| PyUser { store, id })
+    }
+
+    #[pyo3(signature = (id, name, owner_id, afk_channel_id = None, afk_timeout = 300, verification_level = 0, default_message_notifications = 0, explicit_content_filter = 0, mfa_level = 0, nsfw_level = 0))]
+    fn add_guild_raw(
+        &self,
+        id: u64,
+        name: String,
+        owner_id: u64,
+        afk_channel_id: Option<u64>,
+        afk_timeout: u32,
+        verification_level: u8,
+        default_message_notifications: u8,
+        explicit_content_filter: u8,
+        mfa_level: u8,
+        nsfw_level: u8,
+    ) {
         self.inner.add_guild(GuildData {
             id,
             name,
             owner_id,
-            afk_channel_id: None,
-            afk_timeout: 300,
-            verification_level: 0,
-            default_message_notifications: 0,
-            explicit_content_filter: 0,
-            mfa_level: 0,
-            nsfw_level: 0,
+            afk_channel_id,
+            afk_timeout,
+            verification_level,
+            default_message_notifications,
+            explicit_content_filter,
+            mfa_level,
+            nsfw_level,
         });
     }
 
-    fn add_channel_raw(&self, id: u64, guild_id: Option<u64>, name: String, kind: u8) {
+    fn remove_guild(&self, guild_id: u64) {
+        self.inner.remove_guild(guild_id);
+    }
+
+    fn get_guild(&self, py: Python<'_>, id: u64) -> Option<PyGuild> {
+        let store = Py::new(py, self.clone()).ok()?;
+        self.inner.get_guild(id).map(|_| PyGuild { store, id })
+    }
+
+    #[pyo3(signature = (id, guild_id, name, kind, position = 0, topic = None, nsfw = false, last_message_id = None, bitrate = None, user_limit = None))]
+    fn add_channel_raw(
+        &self,
+        id: u64,
+        guild_id: Option<u64>,
+        name: String,
+        kind: u8,
+        position: i32,
+        topic: Option<String>,
+        nsfw: bool,
+        last_message_id: Option<u64>,
+        bitrate: Option<u32>,
+        user_limit: Option<u32>,
+    ) {
         self.inner.add_channel(ChannelData {
             id,
             guild_id,
             name,
             kind,
-            position: 0,
-            topic: None,
-            nsfw: false,
-            last_message_id: None,
-            bitrate: None,
-            user_limit: None,
+            position,
+            topic,
+            nsfw,
+            last_message_id,
+            bitrate,
+            user_limit,
         });
     }
 
-    fn add_role_raw(&self, id: u64, guild_id: u64, name: String, colour: u32) {
+    fn remove_channel(&self, channel_id: u64) {
+        self.inner.remove_channel(channel_id);
+    }
+
+    fn get_channel(&self, py: Python<'_>, id: u64) -> Option<PyChannel> {
+        let store = Py::new(py, self.clone()).ok()?;
+        self.inner
+            .get_channel(id)
+            .map(|_| PyChannel { store, id })
+    }
+
+    #[pyo3(signature = (id, guild_id, name, colour, hoist = false, position = 0, permissions = 0, managed = false, mentionable = false))]
+    fn add_role_raw(
+        &self,
+        id: u64,
+        guild_id: u64,
+        name: String,
+        colour: u32,
+        hoist: bool,
+        position: i32,
+        permissions: u128,
+        managed: bool,
+        mentionable: bool,
+    ) {
         self.inner.add_role(RoleData {
             id,
             guild_id,
             name,
             colour,
-            hoist: false,
-            position: 0,
-            permissions: 0,
-            managed: false,
-            mentionable: false,
+            hoist,
+            position,
+            permissions,
+            managed,
+            mentionable,
         });
     }
 
-    fn add_member_raw(&self, user_id: u64, guild_id: u64, nick: Option<String>) {
+    fn remove_role(&self, role_id: u64) {
+        self.inner.remove_role(role_id);
+    }
+
+    fn get_role(&self, py: Python<'_>, id: u64) -> Option<PyRole> {
+        let store = Py::new(py, self.clone()).ok()?;
+        self.inner.get_role(id).map(|_| PyRole { store, id })
+    }
+
+    #[pyo3(signature = (user_id, guild_id, nick = None, roles = None, joined_at = None, premium_since = None, pending = false, flags = 0))]
+    fn add_member_raw(
+        &self,
+        user_id: u64,
+        guild_id: u64,
+        nick: Option<String>,
+        roles: Option<Vec<u64>>,
+        joined_at: Option<String>,
+        premium_since: Option<String>,
+        pending: bool,
+        flags: u64,
+    ) {
         self.inner.add_member(MemberData {
             user_id,
             guild_id,
             nick,
-            roles: smallvec::SmallVec::new(),
-            joined_at: None,
-            premium_since: None,
-            pending: false,
-            flags: 0,
+            roles: roles.map(smallvec::SmallVec::from_vec).unwrap_or_default(),
+            joined_at,
+            premium_since,
+            pending,
+            flags,
         });
     }
 
-    fn add_message_raw(&self, id: u64, channel_id: u64, author_id: u64, content: String) {
+    fn remove_member(&self, guild_id: u64, user_id: u64) {
+        self.inner.remove_member(guild_id, user_id);
+    }
+
+    fn get_member(&self, py: Python<'_>, guild_id: u64, user_id: u64) -> Option<PyMember> {
+        let store = Py::new(py, self.clone()).ok()?;
+        self.inner
+            .get_member(guild_id, user_id)
+            .map(|_| PyMember {
+                store,
+                guild_id,
+                user_id,
+            })
+    }
+
+    #[pyo3(signature = (id, channel_id, author_id, content, guild_id = None, timestamp = None, edited_timestamp = None, tts = false, mention_everyone = false))]
+    fn add_message_raw(
+        &self,
+        id: u64,
+        channel_id: u64,
+        author_id: u64,
+        content: String,
+        guild_id: Option<u64>,
+        timestamp: Option<String>,
+        edited_timestamp: Option<String>,
+        tts: bool,
+        mention_everyone: bool,
+    ) {
         self.inner.add_message(MessageData {
             id,
             channel_id,
-            guild_id: None,
+            guild_id,
             author_id,
             content,
-            timestamp: "now".into(),
-            edited_timestamp: None,
-            tts: false,
-            mention_everyone: false,
+            timestamp: timestamp.unwrap_or_else(|| "now".into()),
+            edited_timestamp,
+            tts,
+            mention_everyone,
         });
+    }
+
+    fn remove_message(&self, channel_id: u64, message_id: u64) {
+        self.inner.remove_message(channel_id, message_id);
+    }
+
+    fn get_message(&self, py: Python<'_>, message_id: u64) -> Option<PyMessage> {
+        let store = Py::new(py, self.clone()).ok()?;
+        self.inner.get_message(message_id).map(|m| PyMessage {
+            store,
+            channel_id: m.channel_id,
+            id: m.id,
+        })
+    }
+
+    fn user_count(&self) -> usize {
+        self.inner.users.len()
+    }
+
+    fn guild_count(&self) -> usize {
+        self.inner.guilds.len()
+    }
+
+    fn channel_count(&self) -> usize {
+        self.inner.channels.len()
+    }
+
+    fn role_count(&self) -> usize {
+        self.inner.roles.len()
+    }
+
+    fn member_count(&self) -> usize {
+        self.inner.members.len()
+    }
+
+    fn message_count(&self) -> usize {
+        self.inner.messages_by_id.len()
     }
 }
 
@@ -272,7 +436,11 @@ pub struct PyMember {
 impl PyMember {
     #[new]
     fn new(store: Py<PyStateStore>, guild_id: u64, user_id: u64) -> Self {
-        Self { store, guild_id, user_id }
+        Self {
+            store,
+            guild_id,
+            user_id,
+        }
     }
 
     #[getter]
@@ -288,7 +456,10 @@ impl PyMember {
     #[getter]
     fn nick(&self, py: Python<'_>) -> Option<String> {
         let store = self.store.borrow(py);
-        store.inner.get_member(self.guild_id, self.user_id).and_then(|m| m.nick.clone())
+        store
+            .inner
+            .get_member(self.guild_id, self.user_id)
+            .and_then(|m| m.nick.clone())
     }
 
     fn __hash__(&self) -> u64 {
@@ -300,7 +471,10 @@ impl PyMember {
     }
 
     fn __repr__(&self) -> String {
-        format!("<PyMember guild_id={} user_id={}>", self.guild_id, self.user_id)
+        format!(
+            "<PyMember guild_id={} user_id={}>",
+            self.guild_id, self.user_id
+        )
     }
 }
 
@@ -315,7 +489,11 @@ pub struct PyMessage {
 impl PyMessage {
     #[new]
     fn new(store: Py<PyStateStore>, channel_id: u64, id: u64) -> Self {
-        Self { store, channel_id, id }
+        Self {
+            store,
+            channel_id,
+            id,
+        }
     }
 
     #[getter]
@@ -324,12 +502,14 @@ impl PyMessage {
     }
 
     #[getter]
+    fn channel_id(&self, _py: Python<'_>) -> u64 {
+        self.channel_id
+    }
+
+    #[getter]
     fn content(&self, py: Python<'_>) -> Option<String> {
         let store = self.store.borrow(py);
-        store.inner.get_messages(self.channel_id)
-            .into_iter()
-            .find(|m| m.id == self.id)
-            .map(|m| m.content.clone())
+        store.inner.get_message(self.id).map(|m| m.content.clone())
     }
 
     fn __hash__(&self) -> u64 {

@@ -66,21 +66,13 @@ from .presences import RawPresenceUpdateEvent
 from .member import Member
 from .role import Role
 from .enums import ChannelType, try_enum, Status
-from . import utils
+from . import _rustcord, utils
 from .flags import ApplicationFlags, Intents, MemberCacheFlags
 from .invite import Invite
 from .integrations import _integration_factory
 
-try:
-    from .interactions import Interaction
-except ImportError, ModuleNotFoundError:
-    Interaction = Any
-
-try:
-    from .ui.view import ViewStore, BaseView
-except ImportError, ModuleNotFoundError:
-    ViewStore = Any
-    BaseView = Any
+from .interactions import Interaction
+from .ui.view import ViewStore, BaseView
 from .scheduled_event import ScheduledEvent
 from .stage_instance import StageInstance
 from .threads import Thread, ThreadMember
@@ -203,6 +195,9 @@ class ConnectionState(Generic[ClientT]):
         self.max_messages: Optional[int] = options.get("max_messages", 1000)
         if self.max_messages is not None and self.max_messages <= 0:
             self.max_messages = 1000
+        self._rust_store: _rustcord.StateStore = _rustcord.StateStore(
+            max_messages=self.max_messages or 0
+        )
 
         self.dispatch: Callable[..., Any] = dispatch
         self.handlers: Dict[str, Callable[..., Any]] = handlers
@@ -326,6 +321,7 @@ class ConnectionState(Generic[ClientT]):
             self._messages: Optional[Deque[Message]] = deque(maxlen=self.max_messages)
         else:
             self._messages: Optional[Deque[Message]] = None
+        self._rust_store.clear()
 
     def process_chunk_requests(
         self, guild_id: int, nonce: Optional[str], members: List[Member], complete: bool
@@ -407,6 +403,16 @@ class ConnectionState(Generic[ClientT]):
             user = User(state=self, data=data)
             if cache:
                 self._users[user_id] = user
+                self._rust_store.add_user_raw(
+                    user_id,
+                    user.name,
+                    user.discriminator,
+                    user.bot,
+                    user.global_name,
+                    user._avatar,
+                    user.system,
+                    user.public_flags.value,
+                )
             return user
 
     def store_user_no_intents(
@@ -464,9 +470,15 @@ class ConnectionState(Generic[ClientT]):
 
     def _add_guild(self, guild: Guild) -> None:
         self._guilds[guild.id] = guild
+        self._rust_store.add_guild_raw(
+            guild.id,
+            guild.name,
+            guild.owner_id or 0,
+        )
 
     def _remove_guild(self, guild: Guild) -> None:
         self._guilds.pop(guild.id, None)
+        self._rust_store.remove_guild(guild.id)
 
         for emoji in guild.emojis:
             self._emojis.pop(emoji.id, None)
@@ -751,6 +763,13 @@ class ConnectionState(Generic[ClientT]):
         self.dispatch("message", message)
         if self._messages is not None:
             self._messages.append(message)
+            self._rust_store.add_message_raw(
+                message.id,
+                message.channel.id,
+                message.author.id,
+                message.content,
+                message.guild.id if message.guild else None,
+            )
         # we ensure that the channel is either a TextChannel, VoiceChannel, or Thread
         if channel and channel.__class__ in (TextChannel, VoiceChannel, Thread, StageChannel):
             channel.last_message_id = message.id  # type: ignore
@@ -763,6 +782,7 @@ class ConnectionState(Generic[ClientT]):
         if self._messages is not None and found is not None:
             self.dispatch("message_delete", found)
             self._messages.remove(found)
+            self._rust_store.remove_message(raw.channel_id, raw.message_id)
 
     def parse_message_delete_bulk(self, data: gw.MessageDeleteBulkEvent) -> None:
         raw = RawBulkMessageDeleteEvent(data)
@@ -779,6 +799,7 @@ class ConnectionState(Generic[ClientT]):
             for msg in found_messages:
                 # self._messages won't be None here
                 self._messages.remove(msg)  # type: ignore
+                self._rust_store.remove_message(raw.channel_id, msg.id)
 
     def parse_message_update(self, data: gw.MessageUpdateEvent) -> None:
         channel, _ = self._get_guild_channel(data)

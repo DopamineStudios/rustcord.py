@@ -1,5 +1,6 @@
 use ahash::RandomState;
 use dashmap::DashMap;
+use parking_lot::Mutex;
 use smallvec::SmallVec;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -88,8 +89,10 @@ pub struct StateStore {
     pub guilds: DashMap<u64, Arc<GuildData>, RandomState>,
     pub channels: DashMap<u64, Arc<ChannelData>, RandomState>,
     pub roles: DashMap<u64, Arc<RoleData>, RandomState>,
-    pub members: DashMap<(u64, u64), Arc<MemberData>, RandomState>, // (guild_id, user_id) -> MemberData
-    pub messages: DashMap<u64, VecDeque<Arc<MessageData>>, RandomState>, // channel_id -> message ring buffer
+    pub members: DashMap<(u64, u64), Arc<MemberData>, RandomState>,
+    pub messages: DashMap<u64, VecDeque<Arc<MessageData>>, RandomState>,
+    pub messages_by_id: DashMap<u64, Arc<MessageData>, RandomState>,
+    message_order: Mutex<VecDeque<(u64, u64)>>,
     pub max_messages: usize,
 }
 
@@ -102,6 +105,8 @@ impl StateStore {
             roles: DashMap::with_hasher(RandomState::default()),
             members: DashMap::with_hasher(RandomState::default()),
             messages: DashMap::with_hasher(RandomState::default()),
+            messages_by_id: DashMap::with_hasher(RandomState::default()),
+            message_order: Mutex::new(VecDeque::with_capacity(max_messages)),
             max_messages,
         }
     }
@@ -130,7 +135,24 @@ impl StateStore {
         self.guilds.remove(&guild_id);
         self.members.retain(|&(gid, _), _| gid != guild_id);
         self.roles.retain(|_, r| r.guild_id != guild_id);
-        self.channels.retain(|_, c| c.guild_id != Some(guild_id));
+
+        let mut removed_channel_ids: Vec<u64> = Vec::new();
+        self.channels.retain(|&cid, c| {
+            if c.guild_id == Some(guild_id) {
+                removed_channel_ids.push(cid);
+                false
+            } else {
+                true
+            }
+        });
+
+        for cid in removed_channel_ids {
+            if let Some((_, msgs)) = self.messages.remove(&cid) {
+                for m in msgs {
+                    self.messages_by_id.remove(&m.id);
+                }
+            }
+        }
     }
 
     pub fn add_channel(&self, channel: ChannelData) {
@@ -143,7 +165,11 @@ impl StateStore {
 
     pub fn remove_channel(&self, channel_id: u64) {
         self.channels.remove(&channel_id);
-        self.messages.remove(&channel_id);
+        if let Some((_, msgs)) = self.messages.remove(&channel_id) {
+            for m in msgs {
+                self.messages_by_id.remove(&m.id);
+            }
+        }
     }
 
     pub fn add_role(&self, role: RoleData) {
@@ -175,15 +201,47 @@ impl StateStore {
         if self.max_messages == 0 {
             return;
         }
+        let msg_id = message.id;
         let channel_id = message.channel_id;
-        let max = self.max_messages;
-        self.messages.entry(channel_id).or_insert_with(VecDeque::new);
-        if let Some(mut queue) = self.messages.get_mut(&channel_id) {
-            if queue.len() >= max {
-                queue.pop_front();
+        let arc_msg = Arc::new(message);
+
+        // Update existing message in-place if already cached
+        if self.messages_by_id.contains_key(&msg_id) {
+            self.messages_by_id.insert(msg_id, arc_msg.clone());
+            if let Some(mut queue) = self.messages.get_mut(&channel_id) {
+                for existing in queue.iter_mut() {
+                    if existing.id == msg_id {
+                        *existing = arc_msg;
+                        return;
+                    }
+                }
             }
-            queue.push_back(Arc::new(message));
+            return;
         }
+
+        let mut order = self.message_order.lock();
+        while order.len() >= self.max_messages {
+            if let Some((old_cid, old_mid)) = order.pop_front() {
+                self.messages_by_id.remove(&old_mid);
+                if let Some(mut queue) = self.messages.get_mut(&old_cid) {
+                    queue.retain(|m| m.id != old_mid);
+                    if queue.is_empty() {
+                        drop(queue);
+                        self.messages.remove(&old_cid);
+                    }
+                }
+            }
+        }
+        order.push_back((channel_id, msg_id));
+        drop(order);
+
+        self.messages_by_id.insert(msg_id, arc_msg.clone());
+        let mut queue = self.messages.entry(channel_id).or_insert_with(VecDeque::new);
+        queue.push_back(arc_msg);
+    }
+
+    pub fn get_message(&self, message_id: u64) -> Option<Arc<MessageData>> {
+        self.messages_by_id.get(&message_id).map(|r| r.value().clone())
     }
 
     pub fn get_messages(&self, channel_id: u64) -> Vec<Arc<MessageData>> {
@@ -195,8 +253,13 @@ impl StateStore {
     }
 
     pub fn remove_message(&self, channel_id: u64, message_id: u64) {
+        self.messages_by_id.remove(&message_id);
         if let Some(mut queue) = self.messages.get_mut(&channel_id) {
             queue.retain(|m| m.id != message_id);
+            if queue.is_empty() {
+                drop(queue);
+                self.messages.remove(&channel_id);
+            }
         }
     }
 
@@ -207,6 +270,8 @@ impl StateStore {
         self.roles.clear();
         self.members.clear();
         self.messages.clear();
+        self.messages_by_id.clear();
+        self.message_order.lock().clear();
     }
 }
 
@@ -255,7 +320,7 @@ mod tests {
         });
         store.add_message(MessageData {
             id: 3,
-            channel_id: 456,
+            channel_id: 999,
             guild_id: Some(789),
             author_id: 123,
             content: "overflow".into(),
@@ -265,12 +330,41 @@ mod tests {
             mention_everyone: false,
         });
 
-        let msgs = store.get_messages(456);
-        assert_eq!(msgs.len(), 2);
-        assert_eq!(msgs[0].id, 2);
-        assert_eq!(msgs[1].id, 3);
+        // Global cap of 2 across all channels
+        assert_eq!(store.messages_by_id.len(), 2);
+        assert!(store.get_message(1).is_none());
+        assert!(store.get_message(2).is_some());
+        assert!(store.get_message(3).is_some());
 
-        // Test removal & cascade
+        // Cascading guild removal cleans up channels AND messages
+        store.add_guild(GuildData {
+            id: 789,
+            name: "Guild".into(),
+            owner_id: 123,
+            afk_channel_id: None,
+            afk_timeout: 300,
+            verification_level: 0,
+            default_message_notifications: 0,
+            explicit_content_filter: 0,
+            mfa_level: 0,
+            nsfw_level: 0,
+        });
+        store.add_channel(ChannelData {
+            id: 456,
+            guild_id: Some(789),
+            name: "general".into(),
+            kind: 0,
+            position: 0,
+            topic: None,
+            nsfw: false,
+            last_message_id: None,
+            bitrate: None,
+            user_limit: None,
+        });
+        store.remove_guild(789);
+        assert!(store.get_channel(456).is_none());
+        assert!(store.get_message(2).is_none());
+
         store.remove_user(123);
         assert!(store.get_user(123).is_none());
     }
