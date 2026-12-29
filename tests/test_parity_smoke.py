@@ -9,7 +9,7 @@ import rustcord.ext.commands as r_commands
 
 
 def test_version() -> None:
-    assert rustcord.__version__ == "2.7.1b1"
+    assert rustcord.__version__ == "2.7.1b2"
     assert rustcord.version_info.major == 2
     assert rustcord.version_info.minor == 7
 
