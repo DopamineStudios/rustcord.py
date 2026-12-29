@@ -9,9 +9,9 @@ import rustcord.ext.commands as r_commands
 
 
 def test_version() -> None:
-    assert rustcord.__version__ == "2.8.0a"
+    assert rustcord.__version__ == "2.7.1b1"
     assert rustcord.version_info.major == 2
-    assert rustcord.version_info.minor == 8
+    assert rustcord.version_info.minor == 7
 
 
 def test_rust_extension() -> None:
