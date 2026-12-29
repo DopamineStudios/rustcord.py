@@ -1,5 +1,3 @@
-import rustcord as discord
-
 """
 discord.ext.commands
 ~~~~~~~~~~~~~~~~~~~~~

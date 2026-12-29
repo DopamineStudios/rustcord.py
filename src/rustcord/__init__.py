@@ -9,8 +9,6 @@ A basic wrapper for the Discord API.
 
 """
 
-from __future__ import annotations
-
 import logging
 from typing import Literal, NamedTuple
 
@@ -52,10 +50,6 @@ from .sku import *
 from .widget import *
 from .object import *
 from .reaction import *
-from .voice_client import *
-from .opus import *
-from .player import *
-from .oggparse import *
 from . import (
     utils as utils,
     opus as opus,
@@ -67,9 +61,11 @@ from .enums import *
 from .embeds import *
 from .mentions import *
 from .shard import *
+from .player import *
+from .webhook import *
+from .voice_client import *
 from .audit_logs import *
 from .raw_models import *
-from .http import Route, HTTPClient
 from .team import *
 from .sticker import *
 from .stage_instance import *
@@ -102,6 +98,8 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 if len(MissingApplicationID.__bases__) == 1:
     MissingApplicationID.__bases__ = (app_commands.AppCommandError, ClientException)
+
+del logging, NamedTuple, Literal, VersionInfo
 
 
 def rust_version() -> str:
