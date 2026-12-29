@@ -32,17 +32,12 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64
             args: --release --out dist --find-interpreter
-            manylinux: 'off'
+            manylinux: auto
             cflags_aarch64_android: ''
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             args: --release --out dist --find-interpreter
             manylinux: auto
-            cflags_aarch64_android: ''
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-            args: --release --out dist --find-interpreter
-            manylinux: musllinux_1_2
             cflags_aarch64_android: ''
           - os: ubuntu-latest
             target: aarch64-linux-android
