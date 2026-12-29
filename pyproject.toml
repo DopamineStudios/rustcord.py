@@ -1,6 +1,6 @@
 [project]
 name = "rustcord-py"
-version = "2.7.1b7"
+version = "2.7.1b8"
 description = "A high-performance Rust rewrite of discord.py with 100% public surface compatibility"
 readme = "README.md"
 authors = [
