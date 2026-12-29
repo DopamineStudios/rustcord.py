@@ -20,8 +20,8 @@ impl PyStateStore {
         }
     }
 
-    fn clear(&self) {
-        self.inner.clear();
+    fn clear(&self, py: Python<'_>) {
+        py.detach(|| self.inner.clear());
     }
 
     #[pyo3(signature = (id, username, discriminator, bot, global_name = None, avatar = None, system = false, public_flags = 0))]
@@ -52,9 +52,11 @@ impl PyStateStore {
         self.inner.remove_user(id);
     }
 
-    fn get_user(&self, py: Python<'_>, id: u64) -> Option<PyUser> {
-        let store = Py::new(py, self.clone()).ok()?;
-        self.inner.get_user(id).map(|_| PyUser { store, id })
+    fn get_user(slf: &Bound<'_, Self>, id: u64) -> Option<PyUser> {
+        slf.borrow().inner.get_user(id).map(|_| PyUser {
+            store: slf.clone().unbind(),
+            id,
+        })
     }
 
     #[pyo3(signature = (id, name, owner_id, afk_channel_id = None, afk_timeout = 300, verification_level = 0, default_message_notifications = 0, explicit_content_filter = 0, mfa_level = 0, nsfw_level = 0))]
@@ -85,13 +87,15 @@ impl PyStateStore {
         });
     }
 
-    fn remove_guild(&self, guild_id: u64) {
-        self.inner.remove_guild(guild_id);
+    fn remove_guild(&self, py: Python<'_>, guild_id: u64) {
+        py.detach(|| self.inner.remove_guild(guild_id));
     }
 
-    fn get_guild(&self, py: Python<'_>, id: u64) -> Option<PyGuild> {
-        let store = Py::new(py, self.clone()).ok()?;
-        self.inner.get_guild(id).map(|_| PyGuild { store, id })
+    fn get_guild(slf: &Bound<'_, Self>, id: u64) -> Option<PyGuild> {
+        slf.borrow().inner.get_guild(id).map(|_| PyGuild {
+            store: slf.clone().unbind(),
+            id,
+        })
     }
 
     #[pyo3(signature = (id, guild_id, name, kind, position = 0, topic = None, nsfw = false, last_message_id = None, bitrate = None, user_limit = None))]
@@ -126,11 +130,11 @@ impl PyStateStore {
         self.inner.remove_channel(channel_id);
     }
 
-    fn get_channel(&self, py: Python<'_>, id: u64) -> Option<PyChannel> {
-        let store = Py::new(py, self.clone()).ok()?;
-        self.inner
-            .get_channel(id)
-            .map(|_| PyChannel { store, id })
+    fn get_channel(slf: &Bound<'_, Self>, id: u64) -> Option<PyChannel> {
+        slf.borrow().inner.get_channel(id).map(|_| PyChannel {
+            store: slf.clone().unbind(),
+            id,
+        })
     }
 
     #[pyo3(signature = (id, guild_id, name, colour, hoist = false, position = 0, permissions = 0, managed = false, mentionable = false))]
@@ -163,9 +167,11 @@ impl PyStateStore {
         self.inner.remove_role(role_id);
     }
 
-    fn get_role(&self, py: Python<'_>, id: u64) -> Option<PyRole> {
-        let store = Py::new(py, self.clone()).ok()?;
-        self.inner.get_role(id).map(|_| PyRole { store, id })
+    fn get_role(slf: &Bound<'_, Self>, id: u64) -> Option<PyRole> {
+        slf.borrow().inner.get_role(id).map(|_| PyRole {
+            store: slf.clone().unbind(),
+            id,
+        })
     }
 
     #[pyo3(signature = (user_id, guild_id, nick = None, roles = None, joined_at = None, premium_since = None, pending = false, flags = 0))]
@@ -196,12 +202,12 @@ impl PyStateStore {
         self.inner.remove_member(guild_id, user_id);
     }
 
-    fn get_member(&self, py: Python<'_>, guild_id: u64, user_id: u64) -> Option<PyMember> {
-        let store = Py::new(py, self.clone()).ok()?;
-        self.inner
+    fn get_member(slf: &Bound<'_, Self>, guild_id: u64, user_id: u64) -> Option<PyMember> {
+        slf.borrow()
+            .inner
             .get_member(guild_id, user_id)
             .map(|_| PyMember {
-                store,
+                store: slf.clone().unbind(),
                 guild_id,
                 user_id,
             })
@@ -237,10 +243,9 @@ impl PyStateStore {
         self.inner.remove_message(channel_id, message_id);
     }
 
-    fn get_message(&self, py: Python<'_>, message_id: u64) -> Option<PyMessage> {
-        let store = Py::new(py, self.clone()).ok()?;
-        self.inner.get_message(message_id).map(|m| PyMessage {
-            store,
+    fn get_message(slf: &Bound<'_, Self>, message_id: u64) -> Option<PyMessage> {
+        slf.borrow().inner.get_message(message_id).map(|m| PyMessage {
+            store: slf.clone().unbind(),
             channel_id: m.channel_id,
             id: m.id,
         })
@@ -268,6 +273,10 @@ impl PyStateStore {
 
     fn message_count(&self) -> usize {
         self.inner.messages_by_id.len()
+    }
+
+    fn message_order_count(&self) -> usize {
+        self.inner.message_order_len()
     }
 }
 
@@ -302,11 +311,25 @@ impl PyUser {
     }
 
     fn __hash__(&self) -> u64 {
-        self.id
+        self.id >> 22
     }
 
-    fn __eq__(&self, other: &Self) -> bool {
-        self.id == other.id
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(other_user) = other.cast::<PyUser>() {
+            return Ok((self.id == other_user.borrow().id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        if let Ok(other_member) = other.cast::<PyMember>() {
+            return Ok((self.id == other_member.borrow().user_id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        Ok(py.NotImplemented())
     }
 
     fn __repr__(&self) -> String {
@@ -339,11 +362,18 @@ impl PyGuild {
     }
 
     fn __hash__(&self) -> u64 {
-        self.id
+        self.id >> 22
     }
 
-    fn __eq__(&self, other: &Self) -> bool {
-        self.id == other.id
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(other_guild) = other.cast::<PyGuild>() {
+            return Ok((self.id == other_guild.borrow().id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        Ok(py.NotImplemented())
     }
 
     fn __repr__(&self) -> String {
@@ -376,11 +406,18 @@ impl PyChannel {
     }
 
     fn __hash__(&self) -> u64 {
-        self.id
+        self.id >> 22
     }
 
-    fn __eq__(&self, other: &Self) -> bool {
-        self.id == other.id
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(other_channel) = other.cast::<PyChannel>() {
+            return Ok((self.id == other_channel.borrow().id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        Ok(py.NotImplemented())
     }
 
     fn __repr__(&self) -> String {
@@ -413,11 +450,18 @@ impl PyRole {
     }
 
     fn __hash__(&self) -> u64 {
-        self.id
+        self.id >> 22
     }
 
-    fn __eq__(&self, other: &Self) -> bool {
-        self.id == other.id
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(other_role) = other.cast::<PyRole>() {
+            return Ok((self.id == other_role.borrow().id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        Ok(py.NotImplemented())
     }
 
     fn __repr__(&self) -> String {
@@ -463,11 +507,25 @@ impl PyMember {
     }
 
     fn __hash__(&self) -> u64 {
-        self.guild_id ^ self.user_id
+        self.user_id >> 22
     }
 
-    fn __eq__(&self, other: &Self) -> bool {
-        self.guild_id == other.guild_id && self.user_id == other.user_id
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(other_member) = other.cast::<PyMember>() {
+            return Ok((self.user_id == other_member.borrow().user_id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        if let Ok(other_user) = other.cast::<PyUser>() {
+            return Ok((self.user_id == other_user.borrow().id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        Ok(py.NotImplemented())
     }
 
     fn __repr__(&self) -> String {
@@ -513,11 +571,18 @@ impl PyMessage {
     }
 
     fn __hash__(&self) -> u64 {
-        self.id
+        self.id >> 22
     }
 
-    fn __eq__(&self, other: &Self) -> bool {
-        self.id == other.id
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(other_msg) = other.cast::<PyMessage>() {
+            return Ok((self.id == other_msg.borrow().id)
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        Ok(py.NotImplemented())
     }
 
     fn __repr__(&self) -> String {

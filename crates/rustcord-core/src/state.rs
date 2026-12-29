@@ -2,7 +2,7 @@ use ahash::RandomState;
 use dashmap::DashMap;
 use parking_lot::Mutex;
 use smallvec::SmallVec;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -92,6 +92,9 @@ pub struct StateStore {
     pub members: DashMap<(u64, u64), Arc<MemberData>, RandomState>,
     pub messages: DashMap<u64, VecDeque<Arc<MessageData>>, RandomState>,
     pub messages_by_id: DashMap<u64, Arc<MessageData>, RandomState>,
+    guild_channels: DashMap<u64, HashSet<u64, RandomState>, RandomState>,
+    guild_roles: DashMap<u64, HashSet<u64, RandomState>, RandomState>,
+    guild_members: DashMap<u64, HashSet<u64, RandomState>, RandomState>,
     message_order: Mutex<VecDeque<(u64, u64)>>,
     pub max_messages: usize,
 }
@@ -106,6 +109,9 @@ impl StateStore {
             members: DashMap::with_hasher(RandomState::default()),
             messages: DashMap::with_hasher(RandomState::default()),
             messages_by_id: DashMap::with_hasher(RandomState::default()),
+            guild_channels: DashMap::with_hasher(RandomState::default()),
+            guild_roles: DashMap::with_hasher(RandomState::default()),
+            guild_members: DashMap::with_hasher(RandomState::default()),
             message_order: Mutex::new(VecDeque::with_capacity(max_messages)),
             max_messages,
         }
@@ -133,30 +139,55 @@ impl StateStore {
 
     pub fn remove_guild(&self, guild_id: u64) {
         self.guilds.remove(&guild_id);
-        self.members.retain(|&(gid, _), _| gid != guild_id);
-        self.roles.retain(|_, r| r.guild_id != guild_id);
 
-        let mut removed_channel_ids: Vec<u64> = Vec::new();
-        self.channels.retain(|&cid, c| {
-            if c.guild_id == Some(guild_id) {
-                removed_channel_ids.push(cid);
-                false
-            } else {
-                true
+        if let Some((_, member_ids)) = self.guild_members.remove(&guild_id) {
+            for uid in member_ids {
+                self.members.remove(&(guild_id, uid));
             }
-        });
+        }
 
-        for cid in removed_channel_ids {
-            if let Some((_, msgs)) = self.messages.remove(&cid) {
-                for m in msgs {
-                    self.messages_by_id.remove(&m.id);
+        if let Some((_, role_ids)) = self.guild_roles.remove(&guild_id) {
+            for rid in role_ids {
+                self.roles.remove(&rid);
+            }
+        }
+
+        if let Some((_, channel_ids)) = self.guild_channels.remove(&guild_id) {
+            let mut removed_message_ids: HashSet<u64, RandomState> =
+                HashSet::with_hasher(RandomState::default());
+            for cid in &channel_ids {
+                self.channels.remove(cid);
+                if let Some((_, msgs)) = self.messages.remove(cid) {
+                    for m in msgs {
+                        self.messages_by_id.remove(&m.id);
+                        removed_message_ids.insert(m.id);
+                    }
                 }
+            }
+            if !removed_message_ids.is_empty() {
+                self.message_order
+                    .lock()
+                    .retain(|&(_, mid)| !removed_message_ids.contains(&mid));
             }
         }
     }
 
     pub fn add_channel(&self, channel: ChannelData) {
-        self.channels.insert(channel.id, Arc::new(channel));
+        let cid = channel.id;
+        let new_gid = channel.guild_id;
+        if let Some(prev) = self.channels.insert(cid, Arc::new(channel)) {
+            if prev.guild_id != new_gid {
+                if let Some(old_gid) = prev.guild_id {
+                    self.remove_from_index(&self.guild_channels, old_gid, cid);
+                }
+            }
+        }
+        if let Some(gid) = new_gid {
+            self.guild_channels
+                .entry(gid)
+                .or_insert_with(|| HashSet::with_hasher(RandomState::default()))
+                .insert(cid);
+        }
     }
 
     pub fn get_channel(&self, id: u64) -> Option<Arc<ChannelData>> {
@@ -164,16 +195,38 @@ impl StateStore {
     }
 
     pub fn remove_channel(&self, channel_id: u64) {
-        self.channels.remove(&channel_id);
+        if let Some((_, channel)) = self.channels.remove(&channel_id) {
+            if let Some(gid) = channel.guild_id {
+                self.remove_from_index(&self.guild_channels, gid, channel_id);
+            }
+        }
         if let Some((_, msgs)) = self.messages.remove(&channel_id) {
+            let mut removed_ids: HashSet<u64, RandomState> =
+                HashSet::with_capacity_and_hasher(msgs.len(), RandomState::default());
             for m in msgs {
                 self.messages_by_id.remove(&m.id);
+                removed_ids.insert(m.id);
+            }
+            if !removed_ids.is_empty() {
+                self.message_order
+                    .lock()
+                    .retain(|&(_, mid)| !removed_ids.contains(&mid));
             }
         }
     }
 
     pub fn add_role(&self, role: RoleData) {
-        self.roles.insert(role.id, Arc::new(role));
+        let rid = role.id;
+        let new_gid = role.guild_id;
+        if let Some(prev) = self.roles.insert(rid, Arc::new(role)) {
+            if prev.guild_id != new_gid {
+                self.remove_from_index(&self.guild_roles, prev.guild_id, rid);
+            }
+        }
+        self.guild_roles
+            .entry(new_gid)
+            .or_insert_with(|| HashSet::with_hasher(RandomState::default()))
+            .insert(rid);
     }
 
     pub fn get_role(&self, id: u64) -> Option<Arc<RoleData>> {
@@ -181,20 +234,46 @@ impl StateStore {
     }
 
     pub fn remove_role(&self, role_id: u64) {
-        self.roles.remove(&role_id);
+        if let Some((_, role)) = self.roles.remove(&role_id) {
+            self.remove_from_index(&self.guild_roles, role.guild_id, role_id);
+        }
     }
 
     pub fn add_member(&self, member: MemberData) {
-        let key = (member.guild_id, member.user_id);
-        self.members.insert(key, Arc::new(member));
+        let gid = member.guild_id;
+        let uid = member.user_id;
+        self.members.insert((gid, uid), Arc::new(member));
+        self.guild_members
+            .entry(gid)
+            .or_insert_with(|| HashSet::with_hasher(RandomState::default()))
+            .insert(uid);
     }
 
     pub fn get_member(&self, guild_id: u64, user_id: u64) -> Option<Arc<MemberData>> {
-        self.members.get(&(guild_id, user_id)).map(|r| r.value().clone())
+        self.members
+            .get(&(guild_id, user_id))
+            .map(|r| r.value().clone())
     }
 
     pub fn remove_member(&self, guild_id: u64, user_id: u64) {
-        self.members.remove(&(guild_id, user_id));
+        if self.members.remove(&(guild_id, user_id)).is_some() {
+            self.remove_from_index(&self.guild_members, guild_id, user_id);
+        }
+    }
+
+    fn remove_from_index(
+        &self,
+        index: &DashMap<u64, HashSet<u64, RandomState>, RandomState>,
+        guild_id: u64,
+        entity_id: u64,
+    ) {
+        if let Some(mut set) = index.get_mut(&guild_id) {
+            set.remove(&entity_id);
+            if set.is_empty() {
+                drop(set);
+                index.remove(&guild_id);
+            }
+        }
     }
 
     pub fn add_message(&self, message: MessageData) {
@@ -253,7 +332,7 @@ impl StateStore {
     }
 
     pub fn remove_message(&self, channel_id: u64, message_id: u64) {
-        self.messages_by_id.remove(&message_id);
+        let removed = self.messages_by_id.remove(&message_id).is_some();
         if let Some(mut queue) = self.messages.get_mut(&channel_id) {
             queue.retain(|m| m.id != message_id);
             if queue.is_empty() {
@@ -261,6 +340,15 @@ impl StateStore {
                 self.messages.remove(&channel_id);
             }
         }
+        if removed {
+            self.message_order
+                .lock()
+                .retain(|&(_, mid)| mid != message_id);
+        }
+    }
+
+    pub fn message_order_len(&self) -> usize {
+        self.message_order.lock().len()
     }
 
     pub fn clear(&self) {
@@ -271,6 +359,9 @@ impl StateStore {
         self.members.clear();
         self.messages.clear();
         self.messages_by_id.clear();
+        self.guild_channels.clear();
+        self.guild_roles.clear();
+        self.guild_members.clear();
         self.message_order.lock().clear();
     }
 }
@@ -336,7 +427,7 @@ mod tests {
         assert!(store.get_message(2).is_some());
         assert!(store.get_message(3).is_some());
 
-        // Cascading guild removal cleans up channels AND messages
+        // Cascading guild removal cleans up channels, roles, members, messages, AND message_order
         store.add_guild(GuildData {
             id: 789,
             name: "Guild".into(),
@@ -361,11 +452,157 @@ mod tests {
             bitrate: None,
             user_limit: None,
         });
+        store.add_role(RoleData {
+            id: 500,
+            guild_id: 789,
+            name: "Admin".into(),
+            colour: 0xFF0000,
+            hoist: false,
+            position: 1,
+            permissions: 8,
+            managed: false,
+            mentionable: false,
+        });
+        store.add_member(MemberData {
+            user_id: 123,
+            guild_id: 789,
+            nick: Some("Nick".into()),
+            roles: SmallVec::new(),
+            joined_at: None,
+            premium_since: None,
+            pending: false,
+            flags: 0,
+        });
+        // Add an unrelated guild that must survive removal of guild 789
+        store.add_guild(GuildData {
+            id: 790,
+            name: "Other Guild".into(),
+            owner_id: 123,
+            afk_channel_id: None,
+            afk_timeout: 300,
+            verification_level: 0,
+            default_message_notifications: 0,
+            explicit_content_filter: 0,
+            mfa_level: 0,
+            nsfw_level: 0,
+        });
+        store.add_channel(ChannelData {
+            id: 999,
+            guild_id: Some(790),
+            name: "other".into(),
+            kind: 0,
+            position: 0,
+            topic: None,
+            nsfw: false,
+            last_message_id: None,
+            bitrate: None,
+            user_limit: None,
+        });
         store.remove_guild(789);
+        assert!(store.get_guild(789).is_none());
         assert!(store.get_channel(456).is_none());
+        assert!(store.get_role(500).is_none());
+        assert!(store.get_member(789, 123).is_none());
         assert!(store.get_message(2).is_none());
+        assert_eq!(store.messages_by_id.len(), 1);
+        assert_eq!(store.message_order_len(), 1);
+        assert!(store.get_guild(790).is_some());
+        assert!(store.get_channel(999).is_some());
+        assert!(store.get_message(3).is_some());
+
+        store.remove_message(999, 3);
+        assert_eq!(store.messages_by_id.len(), 0);
+        assert_eq!(store.message_order_len(), 0);
 
         store.remove_user(123);
         assert!(store.get_user(123).is_none());
+    }
+
+    #[test]
+    fn test_zero_max_messages_and_in_place_update() {
+        let zero_store = StateStore::new(0);
+        zero_store.add_message(MessageData {
+            id: 1,
+            channel_id: 10,
+            guild_id: None,
+            author_id: 1,
+            content: "ignored".into(),
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+        assert_eq!(zero_store.messages_by_id.len(), 0);
+        assert_eq!(zero_store.message_order_len(), 0);
+
+        let store = StateStore::new(5);
+        store.add_message(MessageData {
+            id: 10,
+            channel_id: 20,
+            guild_id: None,
+            author_id: 1,
+            content: "original".into(),
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+        store.add_message(MessageData {
+            id: 10,
+            channel_id: 20,
+            guild_id: None,
+            author_id: 1,
+            content: "edited".into(),
+            timestamp: "now".into(),
+            edited_timestamp: Some("later".into()),
+            tts: false,
+            mention_everyone: false,
+        });
+        assert_eq!(store.messages_by_id.len(), 1);
+        assert_eq!(store.message_order_len(), 1);
+        assert_eq!(store.get_message(10).unwrap().content, "edited");
+    }
+
+    #[test]
+    fn test_remove_channel_prunes_message_order() {
+        let store = StateStore::new(5);
+        store.add_channel(ChannelData {
+            id: 10,
+            guild_id: None,
+            name: "dm".into(),
+            kind: 1,
+            position: 0,
+            topic: None,
+            nsfw: false,
+            last_message_id: None,
+            bitrate: None,
+            user_limit: None,
+        });
+        store.add_message(MessageData {
+            id: 1,
+            channel_id: 10,
+            guild_id: None,
+            author_id: 1,
+            content: "a".into(),
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+        store.add_message(MessageData {
+            id: 2,
+            channel_id: 20,
+            guild_id: None,
+            author_id: 1,
+            content: "b".into(),
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+        store.remove_channel(10);
+        assert_eq!(store.messages_by_id.len(), 1);
+        assert_eq!(store.message_order_len(), 1);
+        assert!(store.get_message(2).is_some());
     }
 }

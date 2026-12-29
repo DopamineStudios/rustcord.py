@@ -62,9 +62,16 @@ pub struct HttpClient {
 }
 
 impl HttpClient {
+    fn default_user_agent() -> String {
+        format!(
+            "DiscordBot (https://github.com/smitewashere/rustcord.py, {})",
+            env!("CARGO_PKG_VERSION")
+        )
+    }
+
     pub fn new() -> Result<Self, reqwest::Error> {
         let client = Client::builder()
-            .user_agent("DiscordBot (https://github.com/smitewashere/rustcord.py, 2.8.0a)")
+            .user_agent(Self::default_user_agent())
             .build()?;
         Ok(Self {
             client,
@@ -78,7 +85,7 @@ impl HttpClient {
 
     pub fn with_base_url(base_url: String) -> Result<Self, reqwest::Error> {
         let client = Client::builder()
-            .user_agent("DiscordBot (https://github.com/smitewashere/rustcord.py, 2.8.0a)")
+            .user_agent(Self::default_user_agent())
             .build()?;
         Ok(Self {
             client,
@@ -328,5 +335,203 @@ impl HttpClient {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn spawn_server<F>(handler: F) -> String
+    where
+        F: Fn(String, usize) -> String + Send + Sync + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let handler = Arc::new(handler);
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let handler = handler.clone();
+                let count = count.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let attempt = count.fetch_add(1, Ordering::SeqCst);
+                    let resp = handler(req, attempt);
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        format!("http://{}", addr)
+    }
+
+    #[tokio::test]
+    async fn test_http_success_204_and_auth_prefixes() {
+        let base_url = spawn_server(|req, _| {
+            if req.starts_with("DELETE /204 ") {
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_string()
+            } else if req.to_ascii_lowercase().contains("authorization: bearer my-oauth") {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 13\r\n\r\n{\"auth\":\"ok\"}"
+                    .to_string()
+            } else if req.to_ascii_lowercase().contains("authorization: bot raw-token") {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{\"auth\":\"bot\"}"
+                    .to_string()
+            } else {
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".to_string()
+            }
+        })
+        .await;
+
+        let client = HttpClient::with_base_url(base_url).unwrap();
+
+        client.set_token(Some("raw-token".to_string())).await;
+        let res = client
+            .request("GET", "/me", None, None, None, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(res.as_deref(), Some("{\"auth\":\"bot\"}"));
+
+        client
+            .set_token(Some("Bearer my-oauth".to_string()))
+            .await;
+        let res = client
+            .request("GET", "/me", None, None, None, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(res.as_deref(), Some("{\"auth\":\"ok\"}"));
+
+        let res_204 = client
+            .request("DELETE", "/204", None, None, None, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(res_204, None);
+    }
+
+    #[tokio::test]
+    async fn test_http_discord_error_404() {
+        let base_url = spawn_server(|_, _| {
+            let body = r#"{"code":10003,"message":"Unknown Channel"}"#;
+            format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            )
+        })
+        .await;
+
+        let client = HttpClient::with_base_url(base_url).unwrap();
+        let err = client
+            .request("GET", "/channels/1", None, None, None, None, None, None)
+            .await
+            .unwrap_err();
+        match err {
+            HttpError::Discord { status, body, .. } => {
+                assert_eq!(status, 404);
+                assert!(body.unwrap().contains("10003"));
+            }
+            other => panic!("Expected Discord error, got {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_http_429_retry_and_timeout() {
+        let base_url = spawn_server(|req, attempt| {
+            if req.starts_with("GET /retry ") && attempt == 0 {
+                let body = r#"{"retry_after":0.02,"global":false}"#;
+                format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+            } else if req.starts_with("GET /retry ") {
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_string()
+            } else {
+                let body = r#"{"retry_after":5.0,"global":false}"#;
+                format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+            }
+        })
+        .await;
+
+        let client = HttpClient::with_base_url(base_url).unwrap();
+        let ok = client
+            .request("GET", "/retry", None, None, None, Some("r1"), Some("1"), None)
+            .await
+            .unwrap();
+        assert_eq!(ok.as_deref(), Some("ok"));
+
+        let err = client
+            .request(
+                "GET",
+                "/slow",
+                None,
+                None,
+                None,
+                Some("r2"),
+                Some("1"),
+                Some(0.5),
+            )
+            .await
+            .unwrap_err();
+        match err {
+            HttpError::RateLimited {
+                retry_after,
+                global,
+            } => {
+                assert!((retry_after - 5.0).abs() < f64::EPSILON);
+                assert!(!global);
+            }
+            other => panic!("Expected RateLimited, got {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_http_500_transient_retry_and_bucket_tracking() {
+        let base_url = spawn_server(|_, attempt| {
+            if attempt == 0 {
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".to_string()
+            } else {
+                "HTTP/1.1 200 OK\r\nx-ratelimit-bucket: hash123\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset-after: 0.05\r\nContent-Length: 4\r\n\r\ndone".to_string()
+            }
+        })
+        .await;
+
+        let client = HttpClient::with_base_url(base_url).unwrap();
+        let ok = client
+            .request(
+                "GET",
+                "/flaky",
+                None,
+                None,
+                None,
+                Some("GET /flaky"),
+                Some("42"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok.as_deref(), Some("done"));
+        assert_eq!(
+            client.route_hashes.get("GET /flaky").map(|r| r.value().clone()),
+            Some("hash123".to_string())
+        );
+        assert!(client.buckets.contains_key("hash123:42"));
     }
 }

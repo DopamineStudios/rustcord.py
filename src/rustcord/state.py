@@ -413,6 +413,15 @@ class ConnectionState(Generic[ClientT]):
                     user.system,
                     user.public_flags.value,
                 )
+                users_ref = weakref.ref(self._users)
+                rust_store = self._rust_store
+
+                def _evict_rust_user(uid: int = user_id) -> None:
+                    users = users_ref()
+                    if users is None or uid not in users:
+                        rust_store.remove_user(uid)
+
+                weakref.finalize(user, _evict_rust_user)
             return user
 
     def store_user_no_intents(
@@ -813,6 +822,14 @@ class ConnectionState(Generic[ClientT]):
             raw.cached_message = older_message
             self.dispatch("raw_message_edit", raw)
             cached_message._update(data)
+            if self._messages is not None:
+                self._rust_store.add_message_raw(
+                    cached_message.id,
+                    cached_message.channel.id,
+                    cached_message.author.id,
+                    cached_message.content,
+                    cached_message.guild.id if cached_message.guild else None,
+                )
             # Coerce the `after` parameter to take the new updated Member
             # ref: #5999
             older_message.author = updated_message.author
