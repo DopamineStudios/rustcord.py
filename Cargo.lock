@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "rustcord-py"
-version = "2.7.1-beta.2"
+version = "2.7.1-beta.8"
 dependencies = [
  "pyo3",
  "pyo3-async-runtimes",
