@@ -1,4 +1,4 @@
-# Rustcord (`rustcord.py`)
+# rustcord.py
 
 Rustcord is a high-performance Rust rewrite of `discord.py` that guarantees 100% public surface compatibility while treating Rust memory objects as the single source of truth to dramatically reduce memory usage and CPU overhead for large-scale Discord bots. Built with [`uv`](pyproject.toml:1), [`maturin`](pyproject.toml:14), and `tokio`, allowing developers to swap `import discord` for `import rustcord as discord` instantly without changing application logic.
 
@@ -56,7 +56,7 @@ Follow these steps to set up, initialise, build, and test `rustcord.py` locally 
 | **Rust Core (`rustcord-core`)** | High-performance asynchronous engine written in Rust (`tokio`, `dashmap`, `parking_lot`, `reqwest`), handling WebSocket gateway sharding, raw JSON parsing (`serde_json`), and HTTP rate-limited requests natively. |
 | **PyO3 Bindings (`rustcord-py`)** | Seamless FFI bridge connecting native Rust memory structures to Python via PyO3, exposing high-speed proxy classes without Python heap allocation overhead. |
 | **StateStore & DashMap Cache** | Thread-safe, lock-free concurrent memory store holding guilds, members, channels, roles, and message caches with atomic cascading eviction. |
-| **Python Compatibility Layer** | Full drop-in API surface matching `discord.py` v2.7.1, enabling existing bots to switch imports effortlessly. |
+| **Python Compatibility Layer** | Full drop-in API surface matching `discord.py`, enabling existing bots to switch imports effortlessly. |
 
 ---
 
