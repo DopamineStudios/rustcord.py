@@ -27,32 +27,27 @@ jobs:
           - os: ubuntu-latest
             target: x86_64
             args: --release --out dist --find-interpreter
-            cflags_aarch64_gnu: ''
-            cflags_aarch64_musl: ''
+            manylinux: auto
             cflags_aarch64_android: ''
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: aarch64
             args: --release --out dist --find-interpreter
-            cflags_aarch64_gnu: '-march=armv8-a'
-            cflags_aarch64_musl: ''
+            manylinux: 'off'
             cflags_aarch64_android: ''
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             args: --release --out dist --find-interpreter
-            cflags_aarch64_gnu: ''
-            cflags_aarch64_musl: ''
+            manylinux: auto
             cflags_aarch64_android: ''
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
             args: --release --out dist --find-interpreter
-            cflags_aarch64_gnu: ''
-            cflags_aarch64_musl: '-march=armv8-a'
+            manylinux: 'off'
             cflags_aarch64_android: ''
           - os: ubuntu-latest
             target: aarch64-linux-android
             args: --release --out dist --interpreter python3
-            cflags_aarch64_gnu: ''
-            cflags_aarch64_musl: ''
+            manylinux: auto
             cflags_aarch64_android: '-march=armv8-a'
 
     steps:
@@ -68,16 +63,12 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         env:
-          CFLAGS_aarch64_unknown_linux_gnu: ${{ matrix.cflags_aarch64_gnu }}
-          CPPFLAGS_aarch64_unknown_linux_gnu: ${{ matrix.cflags_aarch64_gnu }}
-          CFLAGS_aarch64_unknown_linux_musl: ${{ matrix.cflags_aarch64_musl }}
-          CPPFLAGS_aarch64_unknown_linux_musl: ${{ matrix.cflags_aarch64_musl }}
           CFLAGS_aarch64_linux_android: ${{ matrix.cflags_aarch64_android }}
           CPPFLAGS_aarch64_linux_android: ${{ matrix.cflags_aarch64_android }}
         with:
           target: ${{ matrix.target }}
           args: ${{ matrix.args }}
-          manylinux: auto
+          manylinux: ${{ matrix.manylinux }}
 
       - name: Upload wheels
         uses: actions/upload-artifact@v7
