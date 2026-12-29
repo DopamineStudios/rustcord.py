@@ -1,4 +1,7 @@
+use ahash::RandomState;
+use dashmap::DashMap;
 use pyo3::prelude::*;
+use pyo3::{PyTraverseError, PyVisit};
 use rustcord_core::state::{
     ChannelData, GuildData, MemberData, MessageData, RoleData, StateStore, UserData,
 };
@@ -8,6 +11,11 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct PyStateStore {
     inner: Arc<StateStore>,
+    guild_objs: Arc<DashMap<u64, Py<PyAny>, RandomState>>,
+    channel_objs: Arc<DashMap<u64, Py<PyAny>, RandomState>>,
+    role_objs: Arc<DashMap<u64, Py<PyAny>, RandomState>>,
+    member_objs: Arc<DashMap<(u64, u64), Py<PyAny>, RandomState>>,
+    message_objs: Arc<DashMap<u64, Py<PyAny>, RandomState>>,
 }
 
 #[pymethods]
@@ -17,10 +25,49 @@ impl PyStateStore {
     fn new(max_messages: usize) -> Self {
         Self {
             inner: Arc::new(StateStore::new(max_messages)),
+            guild_objs: Arc::new(DashMap::with_hasher(RandomState::default())),
+            channel_objs: Arc::new(DashMap::with_hasher(RandomState::default())),
+            role_objs: Arc::new(DashMap::with_hasher(RandomState::default())),
+            member_objs: Arc::new(DashMap::with_hasher(RandomState::default())),
+            message_objs: Arc::new(DashMap::with_hasher(RandomState::default())),
         }
     }
 
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for r in self.guild_objs.iter() {
+            visit.call(r.value())?;
+        }
+        for r in self.channel_objs.iter() {
+            visit.call(r.value())?;
+        }
+        for r in self.role_objs.iter() {
+            visit.call(r.value())?;
+        }
+        for r in self.member_objs.iter() {
+            visit.call(r.value())?;
+        }
+        for r in self.message_objs.iter() {
+            visit.call(r.value())?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(&self) {
+        self.guild_objs.clear();
+        self.channel_objs.clear();
+        self.role_objs.clear();
+        self.member_objs.clear();
+        self.message_objs.clear();
+        self.inner.clear();
+    }
+
     fn clear(&self, py: Python<'_>) {
+        // Clear Python object handles while holding the GIL, then clear Rust maps detached.
+        self.guild_objs.clear();
+        self.channel_objs.clear();
+        self.role_objs.clear();
+        self.member_objs.clear();
+        self.message_objs.clear();
         py.detach(|| self.inner.clear());
     }
 
@@ -88,7 +135,59 @@ impl PyStateStore {
     }
 
     fn remove_guild(&self, py: Python<'_>, guild_id: u64) {
-        py.detach(|| self.inner.remove_guild(guild_id));
+        let (removed_channels, removed_roles, removed_members, removed_messages) =
+            py.detach(|| self.inner.remove_guild(guild_id));
+        // Drop all associated Python object handles while holding the GIL.
+        self.guild_objs.remove(&guild_id);
+        for cid in removed_channels {
+            self.channel_objs.remove(&cid);
+        }
+        for rid in removed_roles {
+            self.role_objs.remove(&rid);
+        }
+        for uid in removed_members {
+            self.member_objs.remove(&(guild_id, uid));
+        }
+        for mid in removed_messages {
+            self.message_objs.remove(&mid);
+        }
+    }
+
+    fn put_guild_obj(
+        &self,
+        id: u64,
+        name: String,
+        owner_id: u64,
+        obj: Py<PyAny>,
+    ) {
+        self.inner.add_guild(GuildData {
+            id,
+            name,
+            owner_id,
+            afk_channel_id: None,
+            afk_timeout: 300,
+            verification_level: 0,
+            default_message_notifications: 0,
+            explicit_content_filter: 0,
+            mfa_level: 0,
+            nsfw_level: 0,
+        });
+        self.guild_objs.insert(id, obj);
+    }
+
+    fn get_guild_obj(&self, py: Python<'_>, id: u64) -> Option<Py<PyAny>> {
+        self.guild_objs.get(&id).map(|r| r.value().clone_ref(py))
+    }
+
+    fn contains_guild(&self, id: u64) -> bool {
+        self.guild_objs.contains_key(&id)
+    }
+
+    fn all_guild_objs(&self, py: Python<'_>) -> Vec<Py<PyAny>> {
+        self.guild_objs
+            .iter()
+            .map(|r| r.value().clone_ref(py))
+            .collect()
     }
 
     fn get_guild(slf: &Bound<'_, Self>, id: u64) -> Option<PyGuild> {
@@ -127,7 +226,50 @@ impl PyStateStore {
     }
 
     fn remove_channel(&self, channel_id: u64) {
-        self.inner.remove_channel(channel_id);
+        let removed_messages = self.inner.remove_channel(channel_id);
+        self.channel_objs.remove(&channel_id);
+        for mid in removed_messages {
+            self.message_objs.remove(&mid);
+        }
+    }
+
+    fn put_channel_obj(
+        &self,
+        id: u64,
+        guild_id: Option<u64>,
+        name: String,
+        kind: u8,
+        obj: Py<PyAny>,
+    ) {
+        self.inner.add_channel(ChannelData {
+            id,
+            guild_id,
+            name,
+            kind,
+            position: 0,
+            topic: None,
+            nsfw: false,
+            last_message_id: None,
+            bitrate: None,
+            user_limit: None,
+        });
+        self.channel_objs.insert(id, obj);
+    }
+
+    fn get_channel_obj(&self, py: Python<'_>, id: u64) -> Option<Py<PyAny>> {
+        self.channel_objs.get(&id).map(|r| r.value().clone_ref(py))
+    }
+
+    fn get_guild_channel_objs(&self, py: Python<'_>, guild_id: u64) -> Vec<Py<PyAny>> {
+        self.inner
+            .guild_channel_ids(guild_id)
+            .into_iter()
+            .filter_map(|cid| self.channel_objs.get(&cid).map(|r| r.value().clone_ref(py)))
+            .collect()
+    }
+
+    fn guild_channel_count(&self, guild_id: u64) -> usize {
+        self.inner.guild_channel_count(guild_id)
     }
 
     fn get_channel(slf: &Bound<'_, Self>, id: u64) -> Option<PyChannel> {
@@ -163,8 +305,48 @@ impl PyStateStore {
         });
     }
 
-    fn remove_role(&self, role_id: u64) {
+    fn remove_role(&self, role_id: u64) -> Option<Py<PyAny>> {
         self.inner.remove_role(role_id);
+        self.role_objs.remove(&role_id).map(|(_, v)| v)
+    }
+
+    fn put_role_obj(
+        &self,
+        id: u64,
+        guild_id: u64,
+        name: String,
+        colour: u32,
+        position: i32,
+        obj: Py<PyAny>,
+    ) {
+        self.inner.add_role(RoleData {
+            id,
+            guild_id,
+            name,
+            colour,
+            hoist: false,
+            position,
+            permissions: 0,
+            managed: false,
+            mentionable: false,
+        });
+        self.role_objs.insert(id, obj);
+    }
+
+    fn get_role_obj(&self, py: Python<'_>, id: u64) -> Option<Py<PyAny>> {
+        self.role_objs.get(&id).map(|r| r.value().clone_ref(py))
+    }
+
+    fn get_guild_role_objs(&self, py: Python<'_>, guild_id: u64) -> Vec<Py<PyAny>> {
+        self.inner
+            .guild_role_ids(guild_id)
+            .into_iter()
+            .filter_map(|rid| self.role_objs.get(&rid).map(|r| r.value().clone_ref(py)))
+            .collect()
+    }
+
+    fn guild_role_count(&self, guild_id: u64) -> usize {
+        self.inner.guild_role_count(guild_id)
     }
 
     fn get_role(slf: &Bound<'_, Self>, id: u64) -> Option<PyRole> {
@@ -200,6 +382,49 @@ impl PyStateStore {
 
     fn remove_member(&self, guild_id: u64, user_id: u64) {
         self.inner.remove_member(guild_id, user_id);
+        self.member_objs.remove(&(guild_id, user_id));
+    }
+
+    fn put_member_obj(
+        &self,
+        guild_id: u64,
+        user_id: u64,
+        nick: Option<String>,
+        obj: Py<PyAny>,
+    ) {
+        self.inner.add_member(MemberData {
+            user_id,
+            guild_id,
+            nick,
+            roles: smallvec::SmallVec::new(),
+            joined_at: None,
+            premium_since: None,
+            pending: false,
+            flags: 0,
+        });
+        self.member_objs.insert((guild_id, user_id), obj);
+    }
+
+    fn get_member_obj(&self, py: Python<'_>, guild_id: u64, user_id: u64) -> Option<Py<PyAny>> {
+        self.member_objs
+            .get(&(guild_id, user_id))
+            .map(|r| r.value().clone_ref(py))
+    }
+
+    fn get_guild_member_objs(&self, py: Python<'_>, guild_id: u64) -> Vec<Py<PyAny>> {
+        self.inner
+            .guild_member_ids(guild_id)
+            .into_iter()
+            .filter_map(|uid| {
+                self.member_objs
+                    .get(&(guild_id, uid))
+                    .map(|r| r.value().clone_ref(py))
+            })
+            .collect()
+    }
+
+    fn guild_member_count(&self, guild_id: u64) -> usize {
+        self.inner.guild_member_count(guild_id)
     }
 
     fn get_member(slf: &Bound<'_, Self>, guild_id: u64, user_id: u64) -> Option<PyMember> {
@@ -241,6 +466,59 @@ impl PyStateStore {
 
     fn remove_message(&self, channel_id: u64, message_id: u64) {
         self.inner.remove_message(channel_id, message_id);
+        self.message_objs.remove(&message_id);
+    }
+
+    #[pyo3(signature = (id, channel_id, author_id, content, obj, guild_id = None))]
+    fn put_message_obj(
+        &self,
+        id: u64,
+        channel_id: u64,
+        author_id: u64,
+        content: String,
+        obj: Py<PyAny>,
+        guild_id: Option<u64>,
+    ) {
+        if self.inner.max_messages == 0 {
+            return;
+        }
+        let evicted = self.inner.add_message(MessageData {
+            id,
+            channel_id,
+            guild_id,
+            author_id,
+            content,
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+        for old_mid in evicted {
+            self.message_objs.remove(&old_mid);
+        }
+        self.message_objs.insert(id, obj);
+    }
+
+    fn get_message_obj(&self, py: Python<'_>, message_id: u64) -> Option<Py<PyAny>> {
+        self.message_objs
+            .get(&message_id)
+            .map(|r| r.value().clone_ref(py))
+    }
+
+    fn all_message_objs(&self, py: Python<'_>) -> Vec<Py<PyAny>> {
+        self.inner
+            .message_ids_in_order()
+            .into_iter()
+            .filter_map(|mid| self.message_objs.get(&mid).map(|r| r.value().clone_ref(py)))
+            .collect()
+    }
+
+    fn all_message_objs_reversed(&self, py: Python<'_>) -> Vec<Py<PyAny>> {
+        self.inner
+            .message_ids_reversed()
+            .into_iter()
+            .filter_map(|mid| self.message_objs.get(&mid).map(|r| r.value().clone_ref(py)))
+            .collect()
     }
 
     fn get_message(slf: &Bound<'_, Self>, message_id: u64) -> Option<PyMessage> {

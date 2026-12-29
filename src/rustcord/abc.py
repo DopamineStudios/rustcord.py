@@ -1080,7 +1080,7 @@ class GuildChannel:
         obj = cls(state=self._state, guild=self.guild, data=data)
 
         # temporarily add it to the cache
-        self.guild._channels[obj.id] = obj  # type: ignore # obj is a GuildChannel
+        self.guild._add_channel(obj)  # type: ignore # obj is a GuildChannel
         return obj
 
     async def clone(

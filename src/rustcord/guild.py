@@ -428,12 +428,9 @@ class Guild(Hashable):
         "widget_enabled",
         "_widget_channel_id",
         "_afk_channel_id",
-        "_members",
-        "_channels",
         "_icon",
         "_banner",
         "_state",
-        "_roles",
         "_member_count",
         "_large",
         "_splash",
@@ -470,8 +467,6 @@ class Guild(Hashable):
     }
 
     def __init__(self, *, data: GuildPayload, state: ConnectionState) -> None:
-        self._channels: Dict[int, GuildChannel] = {}
-        self._members: Dict[int, Member] = {}
         self._voice_states: Dict[int, VoiceState] = {}
         self._threads: Dict[int, Thread] = {}
         self._stage_instances: Dict[int, StageInstance] = {}
@@ -482,16 +477,27 @@ class Guild(Hashable):
         self._from_data(data)
 
     def _add_channel(self, channel: GuildChannel, /) -> None:
-        self._channels[channel.id] = channel
+        self._state._rust_store.put_channel_obj(
+            channel.id,
+            self.id,
+            channel.name,
+            int(channel.type),
+            channel,
+        )
 
     def _remove_channel(self, channel: Snowflake, /) -> None:
-        self._channels.pop(channel.id, None)
+        self._state._rust_store.remove_channel(channel.id)
 
     def _voice_state_for(self, user_id: int, /) -> Optional[VoiceState]:
         return self._voice_states.get(user_id)
 
     def _add_member(self, member: Member, /) -> None:
-        self._members[member.id] = member
+        self._state._rust_store.put_member_obj(
+            self.id,
+            member.id,
+            member.nick,
+            member,
+        )
 
     def _store_thread(self, payload: ThreadPayload, /) -> Thread:
         thread = Thread(guild=self, state=self._state, data=payload)
@@ -499,7 +505,7 @@ class Guild(Hashable):
         return thread
 
     def _remove_member(self, member: Snowflake, /) -> None:
-        self._members.pop(member.id, None)
+        self._state._rust_store.remove_member(self.id, member.id)
 
     def _add_thread(self, thread: Thread, /) -> None:
         self._threads[thread.id] = thread
@@ -575,11 +581,21 @@ class Guild(Hashable):
         return member, before, after
 
     def _add_role(self, role: Role, /) -> None:
-        self._roles[role.id] = role
+        self._state._rust_store.put_role_obj(
+            role.id,
+            self.id,
+            role.name,
+            role.colour.value,
+            role.position,
+            role,
+        )
 
     def _remove_role(self, role_id: int, /) -> Role:
         # this raises KeyError if it fails..
-        return self._roles.pop(role_id)
+        removed = self._state._rust_store.remove_role(role_id)
+        if removed is None:
+            raise KeyError(role_id)
+        return removed
 
     @classmethod
     def _create_unavailable(
@@ -611,11 +627,12 @@ class Guild(Hashable):
         self._banner: Optional[str] = guild.get("banner")
         self.unavailable: bool = guild.get("unavailable", False)
         self.id: int = int(guild["id"])
-        self._roles: Dict[int, Role] = {}
         state = self._state  # speed up attribute access
+        for existing_role in state._rust_store.get_guild_role_objs(self.id):
+            state._rust_store.remove_role(existing_role.id)
         for r in guild.get("roles", []):
             role = Role(guild=self, data=r, state=state)
-            self._roles[role.id] = role
+            self._add_role(role)
 
         self.emojis: Tuple[Emoji, ...] = (
             tuple(map(lambda d: state.store_emoji(self, d), guild.get("emojis", [])))
@@ -715,7 +732,7 @@ class Guild(Hashable):
     @property
     def channels(self) -> Sequence[GuildChannel]:
         """Sequence[:class:`abc.GuildChannel`]: A list of channels that belongs to this guild."""
-        return utils.SequenceProxy(self._channels.values())
+        return utils.SequenceProxy(self._state._rust_store.get_guild_channel_objs(self.id))
 
     @property
     def threads(self) -> Sequence[Thread]:
@@ -735,7 +752,7 @@ class Guild(Hashable):
         if self._large is None:
             if self._member_count is not None:
                 return self._member_count >= 250
-            return len(self._members) >= 250
+            return self._state._rust_store.guild_member_count(self.id) >= 250
         return self._large
 
     @property
@@ -744,7 +761,7 @@ class Guild(Hashable):
 
         This is sorted by the position and are in UI order from top to bottom.
         """
-        r = [ch for ch in self._channels.values() if isinstance(ch, VoiceChannel)]
+        r = [ch for ch in self.channels if isinstance(ch, VoiceChannel)]
         r.sort(key=lambda c: (c.position, c.id))
         return r
 
@@ -756,7 +773,7 @@ class Guild(Hashable):
 
         This is sorted by the position and are in UI order from top to bottom.
         """
-        r = [ch for ch in self._channels.values() if isinstance(ch, StageChannel)]
+        r = [ch for ch in self.channels if isinstance(ch, StageChannel)]
         r.sort(key=lambda c: (c.position, c.id))
         return r
 
@@ -780,7 +797,7 @@ class Guild(Hashable):
 
         This is sorted by the position and are in UI order from top to bottom.
         """
-        r = [ch for ch in self._channels.values() if isinstance(ch, TextChannel)]
+        r = [ch for ch in self.channels if isinstance(ch, TextChannel)]
         r.sort(key=lambda c: (c.position, c.id))
         return r
 
@@ -790,7 +807,7 @@ class Guild(Hashable):
 
         This is sorted by the position and are in UI order from top to bottom.
         """
-        r = [ch for ch in self._channels.values() if isinstance(ch, CategoryChannel)]
+        r = [ch for ch in self.channels if isinstance(ch, CategoryChannel)]
         r.sort(key=lambda c: (c.position, c.id))
         return r
 
@@ -800,7 +817,7 @@ class Guild(Hashable):
 
         This is sorted by the position and are in UI order from top to bottom.
         """
-        r = [ch for ch in self._channels.values() if isinstance(ch, ForumChannel)]
+        r = [ch for ch in self.channels if isinstance(ch, ForumChannel)]
         r.sort(key=lambda c: (c.position, c.id))
         return r
 
@@ -818,7 +835,7 @@ class Guild(Hashable):
             The categories and their associated channels.
         """
         grouped: Dict[Optional[int], List[GuildChannel]] = {}
-        for channel in self._channels.values():
+        for channel in self.channels:
             if isinstance(channel, CategoryChannel):
                 grouped.setdefault(channel.id, [])
                 continue
@@ -832,8 +849,8 @@ class Guild(Hashable):
             k, v = t
             return ((k.position, k.id) if k else (-1, -1), v)
 
-        _get = self._channels.get
-        as_list: List[ByCategoryItem] = [(_get(k), v) for k, v in grouped.items()]  # type: ignore
+        _get = self.get_channel
+        as_list: List[ByCategoryItem] = [(_get(k) if k is not None else None, v) for k, v in grouped.items()]  # type: ignore
         as_list.sort(key=key)
         for _, channels in as_list:
             channels.sort(key=lambda c: (c._sorting_bucket, c.position, c.id))
@@ -843,7 +860,7 @@ class Guild(Hashable):
         if id is None:
             return
 
-        return self._channels.get(id) or self._threads.get(id)
+        return self.get_channel(id) or self._threads.get(id)
 
     def get_channel_or_thread(self, channel_id: int, /) -> Optional[Union[Thread, GuildChannel]]:
         """Returns a channel or thread with the given ID.
@@ -860,7 +877,7 @@ class Guild(Hashable):
         Optional[Union[:class:`Thread`, :class:`.abc.GuildChannel`]]
             The returned channel or thread or ``None`` if not found.
         """
-        return self._channels.get(channel_id) or self._threads.get(channel_id)
+        return self.get_channel(channel_id) or self._threads.get(channel_id)
 
     def get_channel(self, channel_id: int, /) -> Optional[GuildChannel]:
         """Returns a channel with the given ID.
@@ -883,7 +900,7 @@ class Guild(Hashable):
         Optional[:class:`.abc.GuildChannel`]
             The returned channel or ``None`` if not found.
         """
-        return self._channels.get(channel_id)
+        return self._state._rust_store.get_channel_obj(channel_id)
 
     def get_thread(self, thread_id: int, /) -> Optional[Thread]:
         """Returns a thread with the given ID.
@@ -942,7 +959,7 @@ class Guild(Hashable):
         If no channel is set, then this returns ``None``.
         """
         channel_id = self._system_channel_id
-        return channel_id and self._channels.get(channel_id)  # type: ignore
+        return channel_id and self.get_channel(channel_id)  # type: ignore
 
     @property
     def system_channel_flags(self) -> SystemChannelFlags:
@@ -959,7 +976,7 @@ class Guild(Hashable):
         .. versionadded:: 1.3
         """
         channel_id = self._rules_channel_id
-        return channel_id and self._channels.get(channel_id)  # type: ignore
+        return channel_id and self.get_channel(channel_id)  # type: ignore
 
     @property
     def public_updates_channel(self) -> Optional[TextChannel]:
@@ -972,7 +989,7 @@ class Guild(Hashable):
         .. versionadded:: 1.4
         """
         channel_id = self._public_updates_channel_id
-        return channel_id and self._channels.get(channel_id)  # type: ignore
+        return channel_id and self.get_channel(channel_id)  # type: ignore
 
     @property
     def safety_alerts_channel(self) -> Optional[TextChannel]:
@@ -983,7 +1000,7 @@ class Guild(Hashable):
         .. versionadded:: 2.3
         """
         channel_id = self._safety_alerts_channel_id
-        return channel_id and self._channels.get(channel_id)  # type: ignore
+        return channel_id and self.get_channel(channel_id)  # type: ignore
 
     @property
     def widget_channel(
@@ -997,7 +1014,7 @@ class Guild(Hashable):
         .. versionadded:: 2.3
         """
         channel_id = self._widget_channel_id
-        return channel_id and self._channels.get(channel_id)  # type: ignore
+        return channel_id and self.get_channel(channel_id)  # type: ignore
 
     @property
     def emoji_limit(self) -> int:
@@ -1030,7 +1047,7 @@ class Guild(Hashable):
     @property
     def members(self) -> Sequence[Member]:
         """Sequence[:class:`Member`]: A list of members that belong to this guild."""
-        return utils.SequenceProxy(self._members.values())
+        return utils.SequenceProxy(self._state._rust_store.get_guild_member_objs(self.id))
 
     def get_member(self, user_id: int, /) -> Optional[Member]:
         """Returns a member with the given ID.
@@ -1049,7 +1066,7 @@ class Guild(Hashable):
         Optional[:class:`Member`]
             The member or ``None`` if not found.
         """
-        return self._members.get(user_id)
+        return self._state._rust_store.get_member_obj(self.id, user_id)
 
     @property
     def premium_subscribers(self) -> List[Member]:
@@ -1063,7 +1080,9 @@ class Guild(Hashable):
         The first element of this sequence will be the lowest role in the
         hierarchy.
         """
-        return utils.SequenceProxy(self._roles.values(), sorted=True)
+        return utils.SequenceProxy(
+            self._state._rust_store.get_guild_role_objs(self.id), sorted=True
+        )
 
     def get_role(self, role_id: int, /) -> Optional[Role]:
         """Returns a role with the given ID.
@@ -1082,7 +1101,7 @@ class Guild(Hashable):
         Optional[:class:`Role`]
             The role or ``None`` if not found.
         """
-        return self._roles.get(role_id)
+        return self._state._rust_store.get_role_obj(role_id)
 
     @property
     def default_role(self) -> Role:
@@ -1096,7 +1115,7 @@ class Guild(Hashable):
 
         .. versionadded:: 1.6
         """
-        for role in self._roles.values():
+        for role in self.roles:
             if role.is_premium_subscriber():
                 return role
         return None
@@ -1108,7 +1127,7 @@ class Guild(Hashable):
         .. versionadded:: 1.6
         """
         self_id = self._state.self_id
-        for role in self._roles.values():
+        for role in self.roles:
             tags = role.tags
             if tags and tags.bot_id == self_id:
                 return role
@@ -1259,7 +1278,7 @@ class Guild(Hashable):
         count = self._member_count
         if count is None:
             return False
-        return count == len(self._members)
+        return count == self._state._rust_store.guild_member_count(self.id)
 
     @property
     def shard_id(self) -> int:
@@ -1582,7 +1601,7 @@ class Guild(Hashable):
         channel = TextChannel(state=self._state, guild=self, data=data)
 
         # temporarily add to the cache
-        self._channels[channel.id] = channel
+        self._add_channel(channel)
         return channel
 
     async def create_voice_channel(
@@ -1688,7 +1707,7 @@ class Guild(Hashable):
         channel = VoiceChannel(state=self._state, guild=self, data=data)
 
         # temporarily add to the cache
-        self._channels[channel.id] = channel
+        self._add_channel(channel)
         return channel
 
     async def create_stage_channel(
@@ -1801,7 +1820,7 @@ class Guild(Hashable):
         channel = StageChannel(state=self._state, guild=self, data=data)
 
         # temporarily add to the cache
-        self._channels[channel.id] = channel
+        self._add_channel(channel)
         return channel
 
     async def create_category(
@@ -1849,7 +1868,7 @@ class Guild(Hashable):
         channel = CategoryChannel(state=self._state, guild=self, data=data)
 
         # temporarily add to the cache
-        self._channels[channel.id] = channel
+        self._add_channel(channel)
         return channel
 
     create_category_channel = create_category
@@ -2021,7 +2040,7 @@ class Guild(Hashable):
         )
 
         # temporarily add to the cache
-        self._channels[channel.id] = channel
+        self._add_channel(channel)
         return channel
 
     async def leave(self) -> None:
@@ -3952,7 +3971,7 @@ class Guild(Hashable):
         for d in data:
             role = Role(guild=self, data=d, state=self._state)
             roles.append(role)
-            self._roles[role.id] = role
+            self._add_role(role)
 
         return roles
 

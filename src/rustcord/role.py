@@ -418,7 +418,7 @@ class Role(Hashable):
     @property
     def members(self) -> List[Member]:
         """List[:class:`Member`]: Returns all the members with this role."""
-        all_members = list(self.guild._members.values())
+        all_members = list(self.guild.members)
         if self.is_default():
             return all_members
 

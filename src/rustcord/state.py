@@ -307,7 +307,6 @@ class ConnectionState(Generic[ClientT]):
         self._users: weakref.WeakValueDictionary[int, User] = weakref.WeakValueDictionary()
         self._emojis: Dict[int, Emoji] = {}
         self._stickers: Dict[int, GuildSticker] = {}
-        self._guilds: Dict[int, Guild] = {}
         if views:
             self._view_store: ViewStore = ViewStore(self)
 
@@ -317,10 +316,6 @@ class ConnectionState(Generic[ClientT]):
         self._private_channels: OrderedDict[int, PrivateChannel] = OrderedDict()
         # extra dict to look up private channels by user id
         self._private_channels_by_user: Dict[int, DMChannel] = {}
-        if self.max_messages is not None:
-            self._messages: Optional[Deque[Message]] = deque(maxlen=self.max_messages)
-        else:
-            self._messages: Optional[Deque[Message]] = None
         self._rust_store.clear()
 
     def process_chunk_requests(
@@ -464,29 +459,29 @@ class ConnectionState(Generic[ClientT]):
 
     @property
     def guilds(self) -> Sequence[Guild]:
-        return utils.SequenceProxy(self._guilds.values())
+        return utils.SequenceProxy(self._rust_store.all_guild_objs())
 
     def _get_guild(self, guild_id: Optional[int]) -> Optional[Guild]:
-        # the keys of self._guilds are ints
-        return self._guilds.get(guild_id)  # type: ignore
+        if guild_id is None:
+            return None
+        return self._rust_store.get_guild_obj(guild_id)
 
     def _get_or_create_unavailable_guild(
         self, guild_id: int, *, data: Optional[Dict[str, Any]] = None
     ) -> Guild:
-        return self._guilds.get(guild_id) or Guild._create_unavailable(
+        return self._rust_store.get_guild_obj(guild_id) or Guild._create_unavailable(
             state=self, guild_id=guild_id, data=data
         )
 
     def _add_guild(self, guild: Guild) -> None:
-        self._guilds[guild.id] = guild
-        self._rust_store.add_guild_raw(
+        self._rust_store.put_guild_obj(
             guild.id,
             guild.name,
             guild.owner_id or 0,
+            guild,
         )
 
     def _remove_guild(self, guild: Guild) -> None:
-        self._guilds.pop(guild.id, None)
         self._rust_store.remove_guild(guild.id)
 
         for emoji in guild.emojis:
@@ -566,11 +561,9 @@ class ConnectionState(Generic[ClientT]):
                 self._private_channels_by_user.pop(recipient.id, None)
 
     def _get_message(self, msg_id: Optional[int]) -> Optional[Message]:
-        return (
-            utils.find(lambda m: m.id == msg_id, reversed(self._messages))
-            if self._messages
-            else None
-        )
+        if msg_id is None or self.max_messages is None:
+            return None
+        return self._rust_store.get_message_obj(msg_id)
 
     def _add_guild_from_data(self, data: GuildPayload) -> Guild:
         guild = Guild(data=data, state=self)
@@ -770,13 +763,13 @@ class ConnectionState(Generic[ClientT]):
         # channel would be the correct type here
         message = Message(channel=channel, data=data, state=self)  # type: ignore
         self.dispatch("message", message)
-        if self._messages is not None:
-            self._messages.append(message)
-            self._rust_store.add_message_raw(
+        if self.max_messages is not None:
+            self._rust_store.put_message_obj(
                 message.id,
                 message.channel.id,
                 message.author.id,
                 message.content,
+                message,
                 message.guild.id if message.guild else None,
             )
         # we ensure that the channel is either a TextChannel, VoiceChannel, or Thread
@@ -788,16 +781,17 @@ class ConnectionState(Generic[ClientT]):
         found = self._get_message(raw.message_id)
         raw.cached_message = found
         self.dispatch("raw_message_delete", raw)
-        if self._messages is not None and found is not None:
+        if self.max_messages is not None and found is not None:
             self.dispatch("message_delete", found)
-            self._messages.remove(found)
             self._rust_store.remove_message(raw.channel_id, raw.message_id)
 
     def parse_message_delete_bulk(self, data: gw.MessageDeleteBulkEvent) -> None:
         raw = RawBulkMessageDeleteEvent(data)
-        if self._messages:
+        if self.max_messages is not None:
             found_messages = [
-                message for message in self._messages if message.id in raw.message_ids
+                message
+                for msg_id in raw.message_ids
+                if (message := self._rust_store.get_message_obj(msg_id)) is not None
             ]
         else:
             found_messages = []
@@ -806,8 +800,6 @@ class ConnectionState(Generic[ClientT]):
         if found_messages:
             self.dispatch("bulk_message_delete", found_messages)
             for msg in found_messages:
-                # self._messages won't be None here
-                self._messages.remove(msg)  # type: ignore
                 self._rust_store.remove_message(raw.channel_id, msg.id)
 
     def parse_message_update(self, data: gw.MessageUpdateEvent) -> None:
@@ -822,12 +814,13 @@ class ConnectionState(Generic[ClientT]):
             raw.cached_message = older_message
             self.dispatch("raw_message_edit", raw)
             cached_message._update(data)
-            if self._messages is not None:
-                self._rust_store.add_message_raw(
+            if self.max_messages is not None:
+                self._rust_store.put_message_obj(
                     cached_message.id,
                     cached_message.channel.id,
                     cached_message.author.id,
                     cached_message.content,
+                    cached_message,
                     cached_message.guild.id if cached_message.guild else None,
                 )
             # Coerce the `after` parameter to take the new updated Member
@@ -1421,7 +1414,7 @@ class ConnectionState(Generic[ClientT]):
         return self._add_guild_from_data(data)
 
     def is_guild_evicted(self, guild: Guild) -> bool:
-        return guild.id not in self._guilds
+        return not self._rust_store.contains_guild(guild.id)
 
     @overload
     async def chunk_guild(
@@ -1517,12 +1510,7 @@ class ConnectionState(Generic[ClientT]):
             self.dispatch("guild_unavailable", guild)
             return
 
-        # do a cleanup of the messages cache
-        if self._messages is not None:
-            self._messages: Optional[Deque[Message]] = deque(
-                (msg for msg in self._messages if msg.guild != guild), maxlen=self.max_messages
-            )
-
+        # StateStore.remove_guild atomically cleans up channels, roles, members, and messages
         self._remove_guild(guild)
         self.dispatch("guild_remove", guild)
 
@@ -2123,8 +2111,7 @@ class AutoShardedConnectionState(ConnectionState[ClientT]):
         self._ready_states: Dict[int, asyncio.Queue[Guild]] = {}
 
     def _update_message_references(self) -> None:
-        # self._messages won't be None when this is called
-        for msg in self._messages:  # type: ignore
+        for msg in self._rust_store.all_message_objs():
             if not msg.guild:
                 continue
 
@@ -2254,7 +2241,7 @@ class AutoShardedConnectionState(ConnectionState[ClientT]):
         for guild_data in data["guilds"]:
             self._add_guild_from_data(guild_data)  # type: ignore # _add_guild_from_data requires a complete Guild payload
 
-        if self._messages:
+        if self.max_messages is not None and self._rust_store.message_count() > 0:
             self._update_message_references()
 
         self.dispatch("connect")

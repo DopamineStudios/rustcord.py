@@ -98,3 +98,87 @@ def test_connection_state_user_weakref_eviction() -> None:
     del user
     gc.collect()
     assert state._rust_store.get_user(424242) is None
+
+
+def test_connection_state_and_guild_cache_ownership() -> None:
+    from types import SimpleNamespace
+
+    from rustcord.guild import Guild
+
+    state = ConnectionState(
+        dispatch=lambda *args, **kwargs: None,
+        handlers={},
+        hooks={},
+        http=None,  # type: ignore[arg-type]
+        intents=Intents.all(),
+        max_messages=2,
+    )
+    # Python dicts/deques are completely removed
+    assert not hasattr(state, "_guilds")
+    assert not hasattr(state, "_messages")
+
+    guild = Guild(
+        data={
+            "id": "100",
+            "name": "Owned Guild",
+            "owner_id": "1",
+            "roles": [
+                {
+                    "id": "100",
+                    "name": "@everyone",
+                    "permissions": "0",
+                    "position": 0,
+                    "color": 0,
+                    "hoist": False,
+                    "managed": False,
+                    "mentionable": False,
+                }
+            ],
+        },  # type: ignore[typeddict-item]
+        state=state,
+    )
+    assert not hasattr(guild, "_channels")
+    assert not hasattr(guild, "_members")
+    assert not hasattr(guild, "_roles")
+
+    state._add_guild(guild)
+    assert state._get_guild(100) is guild
+    assert list(state.guilds) == [guild]
+    assert guild.get_role(100) is not None
+    assert len(guild.roles) == 1
+
+    fake_channel = SimpleNamespace(id=200, name="general", type=0, guild=guild)
+    guild._add_channel(fake_channel)  # type: ignore[arg-type]
+    assert guild.get_channel(200) is fake_channel
+    assert list(guild.channels) == [fake_channel]
+
+    fake_member = SimpleNamespace(id=300, nick="Rusty")
+    guild._add_member(fake_member)  # type: ignore[arg-type]
+    assert guild.get_member(300) is fake_member
+    assert list(guild.members) == [fake_member]
+
+    # Global max_messages=2 eviction removes old Python message objects from Rust
+    m1 = SimpleNamespace(id=1, channel=fake_channel, author=fake_member, content="one", guild=guild)
+    m2 = SimpleNamespace(id=2, channel=fake_channel, author=fake_member, content="two", guild=guild)
+    m3 = SimpleNamespace(
+        id=3, channel=fake_channel, author=fake_member, content="three", guild=guild
+    )
+    for m in (m1, m2, m3):
+        state._rust_store.put_message_obj(m.id, m.channel.id, m.author.id, m.content, m, guild.id)
+
+    assert state._get_message(1) is None
+    assert state._get_message(2) is m2
+    assert state._get_message(3) is m3
+    assert state._rust_store.message_count() == 2
+    assert state._rust_store.message_order_count() == 2
+
+    # Cascading guild removal cleans up guild, channel, role, member, and messages
+    state._remove_guild(guild)
+    assert state._get_guild(100) is None
+    assert guild.get_channel(200) is None
+    assert guild.get_role(100) is None
+    assert guild.get_member(300) is None
+    assert state._get_message(2) is None
+    assert state._get_message(3) is None
+    assert state._rust_store.message_count() == 0
+    assert state._rust_store.message_order_count() == 0

@@ -137,39 +137,122 @@ impl StateStore {
         self.guilds.get(&id).map(|r| r.value().clone())
     }
 
-    pub fn remove_guild(&self, guild_id: u64) {
+    pub fn remove_guild(&self, guild_id: u64) -> (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>) {
         self.guilds.remove(&guild_id);
 
-        if let Some((_, member_ids)) = self.guild_members.remove(&guild_id) {
-            for uid in member_ids {
-                self.members.remove(&(guild_id, uid));
-            }
-        }
+        let removed_members: Vec<u64> = self
+            .guild_members
+            .remove(&guild_id)
+            .map(|(_, set)| {
+                let ids: Vec<u64> = set.into_iter().collect();
+                for &uid in &ids {
+                    self.members.remove(&(guild_id, uid));
+                }
+                ids
+            })
+            .unwrap_or_default();
 
-        if let Some((_, role_ids)) = self.guild_roles.remove(&guild_id) {
-            for rid in role_ids {
-                self.roles.remove(&rid);
-            }
-        }
+        let removed_roles: Vec<u64> = self
+            .guild_roles
+            .remove(&guild_id)
+            .map(|(_, set)| {
+                let ids: Vec<u64> = set.into_iter().collect();
+                for &rid in &ids {
+                    self.roles.remove(&rid);
+                }
+                ids
+            })
+            .unwrap_or_default();
 
+        let mut removed_channels: Vec<u64> = Vec::new();
+        let mut removed_messages: Vec<u64> = Vec::new();
         if let Some((_, channel_ids)) = self.guild_channels.remove(&guild_id) {
-            let mut removed_message_ids: HashSet<u64, RandomState> =
+            let mut removed_message_set: HashSet<u64, RandomState> =
                 HashSet::with_hasher(RandomState::default());
-            for cid in &channel_ids {
-                self.channels.remove(cid);
-                if let Some((_, msgs)) = self.messages.remove(cid) {
+            removed_channels.reserve(channel_ids.len());
+            for cid in channel_ids {
+                removed_channels.push(cid);
+                self.channels.remove(&cid);
+                if let Some((_, msgs)) = self.messages.remove(&cid) {
                     for m in msgs {
                         self.messages_by_id.remove(&m.id);
-                        removed_message_ids.insert(m.id);
+                        removed_message_set.insert(m.id);
+                        removed_messages.push(m.id);
                     }
                 }
             }
-            if !removed_message_ids.is_empty() {
+            if !removed_message_set.is_empty() {
                 self.message_order
                     .lock()
-                    .retain(|&(_, mid)| !removed_message_ids.contains(&mid));
+                    .retain(|&(_, mid)| !removed_message_set.contains(&mid));
             }
         }
+
+        (
+            removed_channels,
+            removed_roles,
+            removed_members,
+            removed_messages,
+        )
+    }
+
+    pub fn guild_channel_ids(&self, guild_id: u64) -> Vec<u64> {
+        self.guild_channels
+            .get(&guild_id)
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn guild_role_ids(&self, guild_id: u64) -> Vec<u64> {
+        self.guild_roles
+            .get(&guild_id)
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn guild_member_ids(&self, guild_id: u64) -> Vec<u64> {
+        self.guild_members
+            .get(&guild_id)
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn guild_member_count(&self, guild_id: u64) -> usize {
+        self.guild_members
+            .get(&guild_id)
+            .map(|s| s.len())
+            .unwrap_or(0)
+    }
+
+    pub fn guild_channel_count(&self, guild_id: u64) -> usize {
+        self.guild_channels
+            .get(&guild_id)
+            .map(|s| s.len())
+            .unwrap_or(0)
+    }
+
+    pub fn guild_role_count(&self, guild_id: u64) -> usize {
+        self.guild_roles
+            .get(&guild_id)
+            .map(|s| s.len())
+            .unwrap_or(0)
+    }
+
+    pub fn message_ids_in_order(&self) -> Vec<u64> {
+        self.message_order
+            .lock()
+            .iter()
+            .map(|&(_, mid)| mid)
+            .collect()
+    }
+
+    pub fn message_ids_reversed(&self) -> Vec<u64> {
+        self.message_order
+            .lock()
+            .iter()
+            .rev()
+            .map(|&(_, mid)| mid)
+            .collect()
     }
 
     pub fn add_channel(&self, channel: ChannelData) {
@@ -194,18 +277,20 @@ impl StateStore {
         self.channels.get(&id).map(|r| r.value().clone())
     }
 
-    pub fn remove_channel(&self, channel_id: u64) {
+    pub fn remove_channel(&self, channel_id: u64) -> Vec<u64> {
         if let Some((_, channel)) = self.channels.remove(&channel_id) {
             if let Some(gid) = channel.guild_id {
                 self.remove_from_index(&self.guild_channels, gid, channel_id);
             }
         }
+        let mut removed_messages = Vec::new();
         if let Some((_, msgs)) = self.messages.remove(&channel_id) {
             let mut removed_ids: HashSet<u64, RandomState> =
                 HashSet::with_capacity_and_hasher(msgs.len(), RandomState::default());
             for m in msgs {
                 self.messages_by_id.remove(&m.id);
                 removed_ids.insert(m.id);
+                removed_messages.push(m.id);
             }
             if !removed_ids.is_empty() {
                 self.message_order
@@ -213,6 +298,7 @@ impl StateStore {
                     .retain(|&(_, mid)| !removed_ids.contains(&mid));
             }
         }
+        removed_messages
     }
 
     pub fn add_role(&self, role: RoleData) {
@@ -276,9 +362,9 @@ impl StateStore {
         }
     }
 
-    pub fn add_message(&self, message: MessageData) {
+    pub fn add_message(&self, message: MessageData) -> Vec<u64> {
         if self.max_messages == 0 {
-            return;
+            return Vec::new();
         }
         let msg_id = message.id;
         let channel_id = message.channel_id;
@@ -291,17 +377,19 @@ impl StateStore {
                 for existing in queue.iter_mut() {
                     if existing.id == msg_id {
                         *existing = arc_msg;
-                        return;
+                        return Vec::new();
                     }
                 }
             }
-            return;
+            return Vec::new();
         }
 
+        let mut evicted = Vec::new();
         let mut order = self.message_order.lock();
         while order.len() >= self.max_messages {
             if let Some((old_cid, old_mid)) = order.pop_front() {
                 self.messages_by_id.remove(&old_mid);
+                evicted.push(old_mid);
                 if let Some(mut queue) = self.messages.get_mut(&old_cid) {
                     queue.retain(|m| m.id != old_mid);
                     if queue.is_empty() {
@@ -317,6 +405,7 @@ impl StateStore {
         self.messages_by_id.insert(msg_id, arc_msg.clone());
         let mut queue = self.messages.entry(channel_id).or_insert_with(VecDeque::new);
         queue.push_back(arc_msg);
+        evicted
     }
 
     pub fn get_message(&self, message_id: u64) -> Option<Arc<MessageData>> {

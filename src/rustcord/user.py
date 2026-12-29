@@ -591,7 +591,7 @@ class User(BaseUser, abc.Messageable):
 
         .. versionadded:: 1.7
         """
-        return [guild for guild in self._state._guilds.values() if guild.get_member(self.id)]
+        return [guild for guild in self._state.guilds if guild.get_member(self.id)]
 
     async def create_dm(self) -> DMChannel:
         """|coro|

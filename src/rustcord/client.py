@@ -449,7 +449,11 @@ class Client:
 
         .. versionadded:: 1.1
         """
-        return utils.SequenceProxy(self._connection._messages or [])
+        return utils.SequenceProxy(
+            self._connection._rust_store.all_message_objs()
+            if self._connection.max_messages is not None
+            else []
+        )
 
     @property
     def private_channels(self) -> Sequence[PrivateChannel]:

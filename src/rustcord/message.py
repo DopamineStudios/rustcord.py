@@ -597,9 +597,9 @@ class MessageSnapshot:
                     and m.attachments == self.attachments
                     and m.flags == self.flags
                 ),
-                reversed(state._messages),
+                state._rust_store.all_message_objs_reversed(),
             )
-            if state._messages
+            if state.max_messages is not None
             else None
         )
 
