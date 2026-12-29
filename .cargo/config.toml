@@ -1,0 +1,8 @@
+[target.aarch64-unknown-linux-gnu]
+env = { CFLAGS = "-D__ARM_ARCH=8", CPPFLAGS = "-D__ARM_ARCH=8" }
+
+[target.aarch64-unknown-linux-musl]
+env = { CFLAGS = "-D__ARM_ARCH=8", CPPFLAGS = "-D__ARM_ARCH=8" }
+
+[target.aarch64-linux-android]
+env = { CFLAGS = "-D__ARM_ARCH=8", CPPFLAGS = "-D__ARM_ARCH=8" }
