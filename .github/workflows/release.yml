@@ -46,7 +46,7 @@ jobs:
             cflags_aarch64_android: ''
           - os: ubuntu-latest
             target: aarch64-linux-android
-            args: --release --out dist --interpreter 3.15
+            args: --release --out dist --interpreter 3.14
             manylinux: auto
             cflags_aarch64_android: '-march=armv8-a'
 
