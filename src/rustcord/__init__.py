@@ -21,7 +21,7 @@ __title__ = "rustcord"
 __author__ = "smitewashere"
 __license__ = "MIT"
 __copyright__ = "Copyright 2015-present Rapptz, Rustcord Contributors"
-__version__ = "2.7.1b5"
+__version__ = "2.7.1b6"
 
 __path__ = __import__("pkgutil").extend_path(__path__, __name__)
 
