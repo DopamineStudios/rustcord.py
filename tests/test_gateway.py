@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import struct
+from typing import Any, List, Tuple
+
+import pytest
+import rustcord._rustcord as rust_ext
+from rustcord.errors import ConnectionClosed
+from rustcord.gateway import DiscordWebSocket, ReconnectWebSocket
+
+
+def _ws_accept_key(key: str) -> str:
+    magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    digest = hashlib.sha1((key + magic).encode("ascii")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def _encode_ws_text(payload: str) -> bytes:
+    data = payload.encode("utf-8")
+    length = len(data)
+    if length < 126:
+        return bytes([0x81, length]) + data
+    return bytes([0x81, 126]) + struct.pack("!H", length) + data
+
+
+def _encode_ws_close(code: int, reason: str = "") -> bytes:
+    body = struct.pack("!H", code) + reason.encode("utf-8")
+    return bytes([0x88, len(body)]) + body
+
+
+async def _read_ws_frame(reader: asyncio.StreamReader) -> Tuple[int, bytes]:
+    hdr = await reader.readexactly(2)
+    opcode = hdr[0] & 0x0F
+    masked = bool(hdr[1] & 0x80)
+    length = hdr[1] & 0x7F
+    if length == 126:
+        length = struct.unpack("!H", await reader.readexactly(2))[0]
+    elif length == 127:
+        length = struct.unpack("!Q", await reader.readexactly(8))[0]
+    mask = await reader.readexactly(4) if masked else b"\x00\x00\x00\x00"
+    payload = bytearray(await reader.readexactly(length))
+    if masked:
+        for i in range(length):
+            payload[i] ^= mask[i % 4]
+    return opcode, bytes(payload)
+
+
+async def _start_ws_server(handler: Any) -> Tuple[asyncio.AbstractServer, int]:
+    async def _on_conn(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw_req = await reader.readuntil(b"\r\n\r\n")
+        key = ""
+        for line in raw_req.decode("latin1").split("\r\n"):
+            if line.lower().startswith("sec-websocket-key:"):
+                key = line.split(":", 1)[1].strip()
+                break
+        resp = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {_ws_accept_key(key)}\r\n\r\n"
+        )
+        writer.write(resp.encode("ascii"))
+        await writer.drain()
+        try:
+            await handler(reader, writer)
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(_on_conn, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    return server, port
+
+
+@pytest.mark.asyncio
+async def test_rust_gateway_dispatch_hooks_and_reconnect() -> None:
+    send_reconnect = asyncio.Event()
+
+    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(_encode_ws_text(json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}})))
+        await writer.drain()
+
+        op, payload = await _read_ws_frame(reader)
+        assert op == 1
+        assert json.loads(payload)["op"] == 1
+        writer.write(_encode_ws_text(json.dumps({"op": 11})))
+        await writer.drain()
+
+        writer.write(
+            _encode_ws_text(
+                json.dumps(
+                    {
+                        "op": 0,
+                        "s": 7,
+                        "t": "READY",
+                        "d": {
+                            "session_id": "sess-py-1",
+                            "resume_gateway_url": "wss://resume.discord.test",
+                        },
+                    }
+                )
+            )
+        )
+        await writer.drain()
+        await send_reconnect.wait()
+        writer.write(_encode_ws_text(json.dumps({"op": 7})))
+        await writer.drain()
+
+    server, port = await _start_ws_server(handler)
+    async with server:
+        rust_ws = await rust_ext.GatewayClient.connect(f"ws://127.0.0.1:{port}", 5.0)
+        ws = DiscordWebSocket(rust_ws, loop=asyncio.get_running_loop())
+        ws.shard_id = 0
+        ws.log_receive = ws.debug_log_receive
+
+        dispatched: List[Tuple[str, Any]] = []
+        parsed_ready: List[Any] = []
+        ws._dispatch = lambda ev, *args: dispatched.append((ev, args))
+        ws._discord_parsers = {"READY": lambda data: parsed_ready.append(data)}
+
+        assert ws.open is True
+        await ws.poll_event()  # HELLO
+        await ws.poll_event()  # HEARTBEAT_ACK
+        assert ws.latency != float("inf")
+
+        await ws.poll_event()  # READY
+        assert ws.sequence == 7
+        assert ws.session_id == "sess-py-1"
+        assert str(ws.gateway) == "wss://resume.discord.test"
+        assert ("socket_event_type", ("READY",)) in dispatched
+        assert any(ev == "socket_raw_receive" for ev, _ in dispatched)
+        assert len(parsed_ready) == 1
+
+        send_reconnect.set()
+        with pytest.raises(ReconnectWebSocket) as exc_info:
+            await ws.poll_event()  # RECONNECT (op 7)
+        assert exc_info.value.resume is True
+        assert exc_info.value.shard_id == 0
+        assert ws.open is False
+
+
+@pytest.mark.asyncio
+async def test_rust_gateway_invalid_session_and_fatal_close() -> None:
+    conn_idx = 0
+
+    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal conn_idx
+        idx = conn_idx
+        conn_idx += 1
+        writer.write(_encode_ws_text(json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}})))
+        await writer.drain()
+        await _read_ws_frame(reader)  # initial heartbeat
+
+        if idx == 0:
+            writer.write(_encode_ws_text(json.dumps({"op": 9, "d": False})))
+        else:
+            writer.write(_encode_ws_close(4004, "Authentication failed"))
+        await writer.drain()
+
+    server, port = await _start_ws_server(handler)
+    async with server:
+        # 1. Invalid session (d=false) clears state and raises ReconnectWebSocket(resume=False)
+        rust_ws1 = await rust_ext.GatewayClient.connect(f"ws://127.0.0.1:{port}", 5.0)
+        ws1 = DiscordWebSocket(rust_ws1, loop=asyncio.get_running_loop())
+        ws1.shard_id = 1
+        ws1.sequence = 99
+        ws1.session_id = "old-sess"
+        ws1._discord_parsers = {}
+
+        await ws1.poll_event()  # HELLO
+        with pytest.raises(ReconnectWebSocket) as rec:
+            await ws1.poll_event()  # INVALIDATE_SESSION
+        assert rec.value.resume is False
+        assert ws1.sequence is None
+        assert ws1.session_id is None
+        assert ws1.gateway == DiscordWebSocket.DEFAULT_GATEWAY
+
+        # 2. Fatal close code 4004 raises ConnectionClosed
+        rust_ws2 = await rust_ext.GatewayClient.connect(f"ws://127.0.0.1:{port}", 5.0)
+        ws2 = DiscordWebSocket(rust_ws2, loop=asyncio.get_running_loop())
+        ws2.shard_id = 1
+        ws2._discord_parsers = {}
+
+        await ws2.poll_event()  # HELLO
+        with pytest.raises(ConnectionClosed) as closed_exc:
+            await ws2.poll_event()
+        assert closed_exc.value.code == 4004
+        assert closed_exc.value.shard_id == 1

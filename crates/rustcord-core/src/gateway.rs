@@ -1,0 +1,907 @@
+use flate2::{Decompress, FlushDecompress, Status};
+use futures_util::{SinkExt, StreamExt};
+use parking_lot::Mutex;
+use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::task::JoinHandle;
+use tokio::time::{sleep, Duration, Instant};
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
+
+const ZLIB_SUFFIX: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
+
+#[derive(Debug, Clone)]
+pub enum GatewayError {
+    Handshake { status: u16, message: String },
+    Transport(String),
+    Closed { code: u16, reason: String },
+    Json(String),
+}
+
+impl std::fmt::Display for GatewayError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GatewayError::Handshake { status, message } => {
+                write!(f, "WebSocket handshake failed ({}): {}", status, message)
+            }
+            GatewayError::Transport(e) => write!(f, "WebSocket transport error: {}", e),
+            GatewayError::Closed { code, reason } => {
+                write!(f, "WebSocket closed ({}): {}", code, reason)
+            }
+            GatewayError::Json(e) => write!(f, "Gateway JSON error: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for GatewayError {}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GatewayEvent {
+    Hello {
+        heartbeat_interval_ms: u64,
+        raw_json: String,
+    },
+    Dispatch {
+        event: String,
+        data_json: String,
+        raw_json: String,
+        sequence: Option<u64>,
+    },
+    HeartbeatAck {
+        latency: f64,
+        raw_json: String,
+    },
+    Reconnect {
+        resume: bool,
+    },
+    Timeout,
+    Closed {
+        code: u16,
+        reason: String,
+        can_reconnect: bool,
+    },
+}
+
+#[derive(Debug)]
+struct RateLimiterState {
+    remaining: u32,
+    window_start: Option<Instant>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GatewayRateLimiter {
+    max_count: u32,
+    window: Duration,
+    state: Arc<Mutex<RateLimiterState>>,
+}
+
+impl GatewayRateLimiter {
+    pub fn new(max_count: u32, window_secs: f64) -> Self {
+        Self {
+            max_count,
+            window: Duration::from_secs_f64(window_secs.max(0.0)),
+            state: Arc::new(Mutex::new(RateLimiterState {
+                remaining: max_count,
+                window_start: None,
+            })),
+        }
+    }
+
+    pub fn is_ratelimited(&self) -> bool {
+        let st = self.state.lock();
+        let Some(start) = st.window_start else {
+            return false;
+        };
+        if Instant::now().duration_since(start) >= self.window {
+            return false;
+        }
+        st.remaining == 0
+    }
+
+    pub async fn acquire(&self) {
+        loop {
+            let wait_dur = {
+                let mut st = self.state.lock();
+                let now = Instant::now();
+                match st.window_start {
+                    None => {
+                        st.window_start = Some(now);
+                        st.remaining = self.max_count.saturating_sub(1);
+                        None
+                    }
+                    Some(start) if now.duration_since(start) >= self.window => {
+                        st.window_start = Some(now);
+                        st.remaining = self.max_count.saturating_sub(1);
+                        None
+                    }
+                    Some(start) if st.remaining == 0 => {
+                        Some(self.window.saturating_sub(now.duration_since(start)))
+                    }
+                    Some(_) => {
+                        st.remaining -= 1;
+                        None
+                    }
+                }
+            };
+            match wait_dur {
+                Some(d) if !d.is_zero() => sleep(d).await,
+                Some(_) => continue,
+                None => return,
+            }
+        }
+    }
+}
+
+enum OutboundMsg {
+    Text(String),
+    Heartbeat(String),
+    Close(u16, String),
+}
+
+struct GatewaySharedState {
+    open: AtomicBool,
+    closed_by_client: AtomicBool,
+    close_code: Mutex<Option<u16>>,
+    sequence: Mutex<Option<u64>>,
+    session_id: Mutex<Option<String>>,
+    latency_secs: Mutex<f64>,
+    ratelimiter: GatewayRateLimiter,
+}
+
+impl GatewaySharedState {
+    fn new(max_events: u32, window_secs: f64) -> Self {
+        Self {
+            open: AtomicBool::new(true),
+            closed_by_client: AtomicBool::new(false),
+            close_code: Mutex::new(None),
+            sequence: Mutex::new(None),
+            session_id: Mutex::new(None),
+            latency_secs: Mutex::new(f64::INFINITY),
+            ratelimiter: GatewayRateLimiter::new(max_events, window_secs),
+        }
+    }
+
+    fn can_handle_close(&self, remote_code: Option<u16>) -> bool {
+        let explicit = *self.close_code.lock();
+        let code = explicit.or(remote_code).unwrap_or(1000);
+        let is_improper_close = explicit.is_none() && remote_code == Some(1000);
+        is_improper_close || !matches!(code, 1000 | 4004 | 4010 | 4011 | 4012 | 4013 | 4014)
+    }
+}
+
+struct ZlibStreamDecompressor {
+    decompressor: Decompress,
+    buffer: Vec<u8>,
+}
+
+impl ZlibStreamDecompressor {
+    fn new() -> Self {
+        Self {
+            decompressor: Decompress::new(true),
+            buffer: Vec::new(),
+        }
+    }
+
+    fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
+        self.buffer.extend_from_slice(data);
+        if self.buffer.len() < 4 || self.buffer[self.buffer.len() - 4..] != ZLIB_SUFFIX {
+            return Ok(None);
+        }
+
+        let mut output = Vec::with_capacity(self.buffer.len() * 4 + 256);
+        let mut offset = 0usize;
+
+        while offset < self.buffer.len() {
+            let before_in = self.decompressor.total_in();
+            let before_out = self.decompressor.total_out();
+            let status = self
+                .decompressor
+                .decompress_vec(&self.buffer[offset..], &mut output, FlushDecompress::Sync)
+                .map_err(|e| GatewayError::Transport(format!("zlib decompression error: {}", e)))?;
+
+            let consumed = (self.decompressor.total_in() - before_in) as usize;
+            let produced = (self.decompressor.total_out() - before_out) as usize;
+            offset += consumed;
+
+            if status == Status::StreamEnd {
+                break;
+            }
+            if offset >= self.buffer.len() && produced == 0 {
+                break;
+            }
+            if output.len() == output.capacity() {
+                output.reserve(output.capacity().max(1024));
+            } else if consumed == 0 && produced == 0 {
+                break;
+            }
+        }
+
+        self.buffer.clear();
+        String::from_utf8(output)
+            .map(Some)
+            .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
+    }
+}
+
+#[derive(Clone)]
+pub struct GatewayClient {
+    outbound_tx: mpsc::UnboundedSender<OutboundMsg>,
+    event_rx: Arc<AsyncMutex<mpsc::UnboundedReceiver<GatewayEvent>>>,
+    shared: Arc<GatewaySharedState>,
+    driver_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+impl GatewayClient {
+    pub async fn connect(
+        url: &str,
+        max_heartbeat_timeout_secs: f64,
+    ) -> Result<Self, GatewayError> {
+        Self::connect_with_ratelimit(url, max_heartbeat_timeout_secs, 120, 60.0).await
+    }
+
+    pub async fn connect_with_ratelimit(
+        url: &str,
+        max_heartbeat_timeout_secs: f64,
+        max_events: u32,
+        window_secs: f64,
+    ) -> Result<Self, GatewayError> {
+        let (ws_stream, _resp) = connect_async(url).await.map_err(|err| match err {
+            WsError::Http(resp) => GatewayError::Handshake {
+                status: resp.status().as_u16(),
+                message: resp
+                    .status()
+                    .canonical_reason()
+                    .unwrap_or("HTTP handshake error")
+                    .to_string(),
+            },
+            other => GatewayError::Transport(other.to_string()),
+        })?;
+
+        let (mut ws_write, mut ws_read) = ws_stream.split();
+        let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<OutboundMsg>();
+        let (event_tx, event_rx) = mpsc::unbounded_channel::<GatewayEvent>();
+        let shared = Arc::new(GatewaySharedState::new(max_events, window_secs));
+        let driver_shared = shared.clone();
+
+        let max_timeout = Duration::from_secs_f64(max_heartbeat_timeout_secs.max(1.0));
+
+        let handle = tokio::spawn(async move {
+            let mut decompressor = ZlibStreamDecompressor::new();
+            let mut heartbeat_interval: Option<Duration> = None;
+            let mut next_heartbeat_at: Option<Instant> = None;
+            let mut last_recv = Instant::now();
+            let mut last_heartbeat_send: Option<Instant> = None;
+
+            loop {
+                let hb_fut = async {
+                    if let Some(deadline) = next_heartbeat_at {
+                        tokio::time::sleep_until(deadline).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                };
+
+                tokio::select! {
+                    biased;
+
+                    maybe_out = outbound_rx.recv() => {
+                        match maybe_out {
+                            Some(OutboundMsg::Text(payload)) | Some(OutboundMsg::Heartbeat(payload)) => {
+                                if let Err(e) = ws_write.send(WsMessage::Text(payload)).await {
+                                    driver_shared.open.store(false, Ordering::SeqCst);
+                                    let can_reconnect = driver_shared.can_handle_close(None);
+                                    let code = driver_shared.close_code.lock().unwrap_or(1006);
+                                    let _ = event_tx.send(GatewayEvent::Closed {
+                                        code,
+                                        reason: e.to_string(),
+                                        can_reconnect,
+                                    });
+                                    break;
+                                }
+                            }
+                            Some(OutboundMsg::Close(code, reason)) => {
+                                driver_shared.closed_by_client.store(true, Ordering::SeqCst);
+                                *driver_shared.close_code.lock() = Some(code);
+                                let frame = CloseFrame {
+                                    code: CloseCode::from(code),
+                                    reason: reason.clone().into(),
+                                };
+                                let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
+                                let _ = ws_write.close().await;
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let can_reconnect = driver_shared.can_handle_close(Some(code));
+                                let _ = event_tx.send(GatewayEvent::Closed {
+                                    code,
+                                    reason,
+                                    can_reconnect,
+                                });
+                                break;
+                            }
+                            None => {
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                break;
+                            }
+                        }
+                    }
+
+                    _ = hb_fut, if next_heartbeat_at.is_some() => {
+                        if last_recv.elapsed() > max_timeout {
+                            *driver_shared.close_code.lock() = Some(4000);
+                            let frame = CloseFrame {
+                                code: CloseCode::from(4000),
+                                reason: "Heartbeat timeout".into(),
+                            };
+                            let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
+                            let _ = ws_write.close().await;
+                            driver_shared.open.store(false, Ordering::SeqCst);
+                            let _ = event_tx.send(GatewayEvent::Timeout);
+                            break;
+                        }
+
+                        let seq = *driver_shared.sequence.lock();
+                        let hb = serde_json::json!({ "op": 1, "d": seq }).to_string();
+                        last_heartbeat_send = Some(Instant::now());
+                        if let Err(e) = ws_write.send(WsMessage::Text(hb)).await {
+                            driver_shared.open.store(false, Ordering::SeqCst);
+                            let can_reconnect = driver_shared.can_handle_close(None);
+                            let _ = event_tx.send(GatewayEvent::Closed {
+                                code: 1006,
+                                reason: e.to_string(),
+                                can_reconnect,
+                            });
+                            break;
+                        }
+                        if let Some(iv) = heartbeat_interval {
+                            next_heartbeat_at = Some(Instant::now() + iv);
+                        }
+                    }
+
+                    maybe_msg = ws_read.next() => {
+                        match maybe_msg {
+                            Some(Ok(WsMessage::Text(text))) => {
+                                last_recv = Instant::now();
+                                if let Some(control) = handle_gateway_payload(
+                                    &text,
+                                    &driver_shared,
+                                    &event_tx,
+                                    &mut ws_write,
+                                    &mut heartbeat_interval,
+                                    &mut next_heartbeat_at,
+                                    &mut last_heartbeat_send,
+                                ).await {
+                                    if control == DriverControl::Stop {
+                                        driver_shared.open.store(false, Ordering::SeqCst);
+                                        break;
+                                    }
+                                }
+                            }
+                            Some(Ok(WsMessage::Binary(bin))) => {
+                                last_recv = Instant::now();
+                                match decompressor.decompress(&bin) {
+                                    Ok(Some(text)) => {
+                                        if let Some(control) = handle_gateway_payload(
+                                            &text,
+                                            &driver_shared,
+                                            &event_tx,
+                                            &mut ws_write,
+                                            &mut heartbeat_interval,
+                                            &mut next_heartbeat_at,
+                                            &mut last_heartbeat_send,
+                                        ).await {
+                                            if control == DriverControl::Stop {
+                                                driver_shared.open.store(false, Ordering::SeqCst);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        driver_shared.open.store(false, Ordering::SeqCst);
+                                        let _ = event_tx.send(GatewayEvent::Closed {
+                                            code: 4000,
+                                            reason: e.to_string(),
+                                            can_reconnect: true,
+                                        });
+                                        break;
+                                    }
+                                }
+                            }
+                            Some(Ok(WsMessage::Ping(data))) => {
+                                last_recv = Instant::now();
+                                let _ = ws_write.send(WsMessage::Pong(data)).await;
+                            }
+                            Some(Ok(WsMessage::Pong(_))) => {
+                                last_recv = Instant::now();
+                            }
+                            Some(Ok(WsMessage::Close(frame_opt))) => {
+                                let code = frame_opt.as_ref().map(|f| u16::from(f.code)).unwrap_or(1000);
+                                let reason = frame_opt
+                                    .map(|f| f.reason.to_string())
+                                    .unwrap_or_default();
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let can_reconnect = driver_shared.can_handle_close(Some(code));
+                                let _ = event_tx.send(GatewayEvent::Closed {
+                                    code,
+                                    reason,
+                                    can_reconnect,
+                                });
+                                break;
+                            }
+                            Some(Ok(WsMessage::Frame(_))) => {}
+                            Some(Err(e)) => {
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let can_reconnect = driver_shared.can_handle_close(None);
+                                let _ = event_tx.send(GatewayEvent::Closed {
+                                    code: 1006,
+                                    reason: e.to_string(),
+                                    can_reconnect,
+                                });
+                                break;
+                            }
+                            None => {
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let can_reconnect = driver_shared.can_handle_close(Some(1000));
+                                let _ = event_tx.send(GatewayEvent::Closed {
+                                    code: 1000,
+                                    reason: String::new(),
+                                    can_reconnect,
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            outbound_tx,
+            event_rx: Arc::new(AsyncMutex::new(event_rx)),
+            shared,
+            driver_handle: Arc::new(Mutex::new(Some(handle))),
+        })
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.shared.open.load(Ordering::SeqCst)
+    }
+
+    pub fn is_ratelimited(&self) -> bool {
+        self.shared.ratelimiter.is_ratelimited()
+    }
+
+    pub fn latency(&self) -> f64 {
+        *self.shared.latency_secs.lock()
+    }
+
+    pub fn sequence(&self) -> Option<u64> {
+        *self.shared.sequence.lock()
+    }
+
+    pub fn session_id(&self) -> Option<String> {
+        self.shared.session_id.lock().clone()
+    }
+
+    pub async fn send_text(&self, payload: String) -> Result<(), GatewayError> {
+        if !self.is_open() {
+            return Err(GatewayError::Closed {
+                code: self.shared.close_code.lock().unwrap_or(1000),
+                reason: "WebSocket is closed".to_string(),
+            });
+        }
+        self.shared.ratelimiter.acquire().await;
+        self.outbound_tx
+            .send(OutboundMsg::Text(payload))
+            .map_err(|_| GatewayError::Closed {
+                code: self.shared.close_code.lock().unwrap_or(1000),
+                reason: "WebSocket driver is closed".to_string(),
+            })
+    }
+
+    pub async fn send_heartbeat(&self, payload: String) -> Result<(), GatewayError> {
+        if !self.is_open() {
+            return Err(GatewayError::Closed {
+                code: self.shared.close_code.lock().unwrap_or(1000),
+                reason: "WebSocket is closed".to_string(),
+            });
+        }
+        self.outbound_tx
+            .send(OutboundMsg::Heartbeat(payload))
+            .map_err(|_| GatewayError::Closed {
+                code: self.shared.close_code.lock().unwrap_or(1000),
+                reason: "WebSocket driver is closed".to_string(),
+            })
+    }
+
+    pub async fn send_identify(
+        &self,
+        token: &str,
+        os_name: &str,
+        intents: Option<u64>,
+        shard: Option<(u64, u64)>,
+        large_threshold: u64,
+        presence: Option<Value>,
+        compress: bool,
+    ) -> Result<(), GatewayError> {
+        let mut d = serde_json::json!({
+            "token": token,
+            "properties": {
+                "os": os_name,
+                "browser": "discord.py",
+                "device": "discord.py",
+            },
+            "compress": compress,
+            "large_threshold": large_threshold,
+        });
+        if let Some((sid, scount)) = shard {
+            d["shard"] = serde_json::json!([sid, scount]);
+        }
+        if let Some(p) = presence {
+            d["presence"] = p;
+        }
+        if let Some(i) = intents {
+            d["intents"] = serde_json::json!(i);
+        }
+        let payload = serde_json::json!({ "op": 2, "d": d }).to_string();
+        self.send_text(payload).await
+    }
+
+    pub async fn send_resume(
+        &self,
+        token: &str,
+        session_id: Option<&str>,
+        sequence: Option<u64>,
+    ) -> Result<(), GatewayError> {
+        let payload = serde_json::json!({
+            "op": 6,
+            "d": {
+                "seq": sequence,
+                "session_id": session_id,
+                "token": token,
+            }
+        })
+        .to_string();
+        self.send_text(payload).await
+    }
+
+    pub async fn recv_event(&self) -> Option<GatewayEvent> {
+        let mut rx = self.event_rx.lock().await;
+        rx.recv().await
+    }
+
+    pub async fn close(&self, code: u16, reason: String) {
+        self.shared.closed_by_client.store(true, Ordering::SeqCst);
+        *self.shared.close_code.lock() = Some(code);
+        self.shared.open.store(false, Ordering::SeqCst);
+        let _ = self.outbound_tx.send(OutboundMsg::Close(code, reason));
+    }
+}
+
+impl Drop for GatewayClient {
+    fn drop(&mut self) {
+        // Only abort background task if this is the last handle
+        if Arc::strong_count(&self.driver_handle) == 1 {
+            if let Some(handle) = self.driver_handle.lock().take() {
+                handle.abort();
+            }
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum DriverControl {
+    Continue,
+    Stop,
+}
+
+async fn handle_gateway_payload<S>(
+    raw_text: &str,
+    shared: &Arc<GatewaySharedState>,
+    event_tx: &mpsc::UnboundedSender<GatewayEvent>,
+    ws_write: &mut S,
+    heartbeat_interval: &mut Option<Duration>,
+    next_heartbeat_at: &mut Option<Instant>,
+    last_heartbeat_send: &mut Option<Instant>,
+) -> Option<DriverControl>
+where
+    S: SinkExt<WsMessage> + Unpin,
+{
+    let Ok(val) = serde_json::from_str::<Value>(raw_text) else {
+        return Some(DriverControl::Continue);
+    };
+
+    let op = val.get("op").and_then(|o| o.as_u64()).unwrap_or(u64::MAX);
+    let seq = val.get("s").and_then(|s| s.as_u64());
+    if let Some(s) = seq {
+        *shared.sequence.lock() = Some(s);
+    }
+
+    match op {
+        // OP 0: DISPATCH
+        0 => {
+            let event_name = val
+                .get("t")
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_string();
+            let data_val = val.get("d").unwrap_or(&Value::Null);
+            if event_name == "READY" {
+                if let Some(sid) = data_val.get("session_id").and_then(|s| s.as_str()) {
+                    *shared.session_id.lock() = Some(sid.to_string());
+                }
+            }
+            let data_json = data_val.to_string();
+            let _ = event_tx.send(GatewayEvent::Dispatch {
+                event: event_name,
+                data_json,
+                raw_json: raw_text.to_string(),
+                sequence: seq,
+            });
+            Some(DriverControl::Continue)
+        }
+        // OP 1: HEARTBEAT
+        1 => {
+            let current_seq = *shared.sequence.lock();
+            let hb = serde_json::json!({ "op": 1, "d": current_seq }).to_string();
+            *last_heartbeat_send = Some(Instant::now());
+            let _ = ws_write.send(WsMessage::Text(hb)).await;
+            Some(DriverControl::Continue)
+        }
+        // OP 7: RECONNECT
+        7 => {
+            *shared.close_code.lock() = Some(4000);
+            let frame = CloseFrame {
+                code: CloseCode::from(4000),
+                reason: "Reconnect requested".into(),
+            };
+            let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
+            let _ = ws_write.close().await;
+            let _ = event_tx.send(GatewayEvent::Reconnect { resume: true });
+            Some(DriverControl::Stop)
+        }
+        // OP 9: INVALIDATE_SESSION
+        9 => {
+            let resume = val.get("d").and_then(|d| d.as_bool()).unwrap_or(false);
+            if !resume {
+                *shared.sequence.lock() = None;
+                *shared.session_id.lock() = None;
+            }
+            let code = if resume { 4000 } else { 1000 };
+            *shared.close_code.lock() = Some(code);
+            let frame = CloseFrame {
+                code: CloseCode::from(code),
+                reason: "Session invalidated".into(),
+            };
+            let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
+            let _ = ws_write.close().await;
+            let _ = event_tx.send(GatewayEvent::Reconnect { resume });
+            Some(DriverControl::Stop)
+        }
+        // OP 10: HELLO
+        10 => {
+            let interval_ms = val
+                .get("d")
+                .and_then(|d| d.get("heartbeat_interval"))
+                .and_then(|h| h.as_u64())
+                .unwrap_or(41250);
+            let iv = Duration::from_millis(interval_ms.max(1));
+            *heartbeat_interval = Some(iv);
+            *next_heartbeat_at = Some(Instant::now() + iv);
+
+            // Send initial heartbeat immediately per Discord Gateway spec
+            let current_seq = *shared.sequence.lock();
+            let hb = serde_json::json!({ "op": 1, "d": current_seq }).to_string();
+            *last_heartbeat_send = Some(Instant::now());
+            let _ = ws_write.send(WsMessage::Text(hb)).await;
+
+            let _ = event_tx.send(GatewayEvent::Hello {
+                heartbeat_interval_ms: interval_ms,
+                raw_json: raw_text.to_string(),
+            });
+            Some(DriverControl::Continue)
+        }
+        // OP 11: HEARTBEAT_ACK
+        11 => {
+            let lat = last_heartbeat_send
+                .map(|t| t.elapsed().as_secs_f64())
+                .unwrap_or(f64::INFINITY);
+            *shared.latency_secs.lock() = lat;
+            let _ = event_tx.send(GatewayEvent::HeartbeatAck {
+                latency: lat,
+                raw_json: raw_text.to_string(),
+            });
+            Some(DriverControl::Continue)
+        }
+        _ => Some(DriverControl::Continue),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::accept_async;
+
+    #[tokio::test]
+    async fn test_gateway_hello_heartbeat_identify_dispatch_and_close() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+
+            // 1. Send OP 10 HELLO with short heartbeat interval
+            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 80 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+
+            // 2. Expect initial OP 1 HEARTBEAT, reply with OP 11 HEARTBEAT_ACK
+            let hb_msg = ws.next().await.unwrap().unwrap();
+            let hb_json: Value = serde_json::from_str(hb_msg.to_text().unwrap()).unwrap();
+            assert_eq!(hb_json["op"], 1);
+            ws.send(WsMessage::Text(r#"{"op":11}"#.to_string()))
+                .await
+                .unwrap();
+
+            // 3. Expect OP 2 IDENTIFY, reply with OP 0 READY (zlib-stream compressed)
+            loop {
+                let msg = ws.next().await.unwrap().unwrap();
+                let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                if v["op"] == 2 {
+                    assert_eq!(v["d"]["token"], "Bot test-token");
+                    let ready = serde_json::json!({
+                        "op": 0,
+                        "s": 1,
+                        "t": "READY",
+                        "d": {
+                            "session_id": "sess-123",
+                            "resume_gateway_url": "wss://resume.example"
+                        }
+                    })
+                    .to_string();
+                    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+                    encoder.write_all(ready.as_bytes()).unwrap();
+                    let mut compressed = encoder.finish().unwrap();
+                    compressed.extend_from_slice(&ZLIB_SUFFIX);
+                    ws.send(WsMessage::Binary(compressed)).await.unwrap();
+                    break;
+                }
+            }
+
+            // 4. Expect clean close 1000
+            while let Some(Ok(msg)) = ws.next().await {
+                if let WsMessage::Close(Some(frame)) = msg {
+                    assert_eq!(u16::from(frame.code), 1000);
+                    break;
+                }
+            }
+        });
+
+        let client = GatewayClient::connect(&format!("ws://{}", addr), 5.0)
+            .await
+            .unwrap();
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Hello {
+                heartbeat_interval_ms,
+                ..
+            } => assert_eq!(heartbeat_interval_ms, 80),
+            other => panic!("Expected Hello, got {:?}", other),
+        }
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::HeartbeatAck { latency, .. } => assert!(latency.is_finite()),
+            other => panic!("Expected HeartbeatAck, got {:?}", other),
+        }
+
+        client
+            .send_identify("Bot test-token", "linux", Some(513), Some((0, 1)), 250, None, true)
+            .await
+            .unwrap();
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Dispatch {
+                event,
+                sequence,
+                ..
+            } => {
+                assert_eq!(event, "READY");
+                assert_eq!(sequence, Some(1));
+                assert_eq!(client.session_id().as_deref(), Some("sess-123"));
+            }
+            other => panic!("Expected READY dispatch, got {:?}", other),
+        }
+
+        client.close(1000, "done".to_string()).await;
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Closed {
+                code,
+                can_reconnect,
+                ..
+            } => {
+                assert_eq!(code, 1000);
+                assert!(!can_reconnect);
+            }
+            other => panic!("Expected Closed, got {:?}", other),
+        }
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_resume_reconnect_and_invalid_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // Connection 1: OP 10 Hello -> OP 6 Resume -> OP 7 Reconnect
+            let (stream1, _) = listener.accept().await.unwrap();
+            let mut ws1 = accept_async(stream1).await.unwrap();
+            ws1.send(WsMessage::Text(r#"{"op":10,"d":{"heartbeat_interval":60000}}"#.into()))
+                .await
+                .unwrap();
+            let _hb = ws1.next().await.unwrap().unwrap();
+            let resume_msg = ws1.next().await.unwrap().unwrap();
+            let rv: Value = serde_json::from_str(resume_msg.to_text().unwrap()).unwrap();
+            assert_eq!(rv["op"], 6);
+            assert_eq!(rv["d"]["session_id"], "sess-abc");
+            assert_eq!(rv["d"]["seq"], 42);
+            ws1.send(WsMessage::Text(r#"{"op":7}"#.into()))
+                .await
+                .unwrap();
+
+            // Connection 2: OP 10 Hello -> OP 9 Invalid Session (resumable=false)
+            let (stream2, _) = listener.accept().await.unwrap();
+            let mut ws2 = accept_async(stream2).await.unwrap();
+            ws2.send(WsMessage::Text(r#"{"op":10,"d":{"heartbeat_interval":60000}}"#.into()))
+                .await
+                .unwrap();
+            let _hb2 = ws2.next().await.unwrap().unwrap();
+            ws2.send(WsMessage::Text(r#"{"op":9,"d":false}"#.into()))
+                .await
+                .unwrap();
+        });
+
+        let c1 = GatewayClient::connect(&format!("ws://{}", addr), 5.0)
+            .await
+            .unwrap();
+        assert!(matches!(c1.recv_event().await.unwrap(), GatewayEvent::Hello { .. }));
+        c1.send_resume("Bot tok", Some("sess-abc"), Some(42))
+            .await
+            .unwrap();
+        assert_eq!(
+            c1.recv_event().await.unwrap(),
+            GatewayEvent::Reconnect { resume: true }
+        );
+
+        let c2 = GatewayClient::connect(&format!("ws://{}", addr), 5.0)
+            .await
+            .unwrap();
+        assert!(matches!(c2.recv_event().await.unwrap(), GatewayEvent::Hello { .. }));
+        assert_eq!(
+            c2.recv_event().await.unwrap(),
+            GatewayEvent::Reconnect { resume: false }
+        );
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_ratelimiter_window() {
+        let rl = GatewayRateLimiter::new(2, 0.05);
+        assert!(!rl.is_ratelimited());
+        rl.acquire().await;
+        rl.acquire().await;
+        assert!(rl.is_ratelimited());
+        let start = Instant::now();
+        rl.acquire().await;
+        assert!(start.elapsed() >= Duration::from_millis(40));
+    }
+}

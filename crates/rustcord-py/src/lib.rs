@@ -1,6 +1,7 @@
 use pyo3::prelude::*;
 
 mod flags;
+mod gateway;
 mod http;
 mod state;
 
@@ -21,5 +22,7 @@ fn _rustcord(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<state::PyMember>()?;
     m.add_class::<state::PyMessage>()?;
     m.add_class::<http::PyHttpClient>()?;
+    m.add_class::<gateway::PyGatewayClient>()?;
+    m.add("GatewayHandshakeError", m.py().get_type::<gateway::GatewayHandshakeError>())?;
     Ok(())
 }

@@ -51,7 +51,7 @@ from typing import (
 import aiohttp
 import yarl
 
-from . import utils
+from . import _rustcord, utils
 from .activity import BaseActivity
 from .enums import SpeakingState
 from .errors import ConnectionClosed
@@ -278,6 +278,15 @@ class DiscordClientWebSocketResponse(aiohttp.ClientWebSocketResponse):
         return await super().close(code=code, message=message)
 
 
+class _RustWebSocketCloseShim:
+    __slots__ = ("close_code", "reason", "closed")
+
+    def __init__(self, close_code: Optional[int], reason: str = "") -> None:
+        self.close_code: Optional[int] = close_code
+        self.reason: str = reason
+        self.closed: bool = True
+
+
 DWS = TypeVar("DWS", bound="DiscordWebSocket")
 
 
@@ -349,10 +358,11 @@ class DiscordWebSocket:
     GUILD_SYNC                  = 12
     # fmt: on
 
-    def __init__(
-        self, socket: aiohttp.ClientWebSocketResponse, *, loop: asyncio.AbstractEventLoop
-    ) -> None:
-        self.socket: aiohttp.ClientWebSocketResponse = socket
+    def __init__(self, socket: Any, *, loop: asyncio.AbstractEventLoop) -> None:
+        self.socket: Any = socket
+        self._rust_ws: Optional[_rustcord.GatewayClient] = (
+            socket if isinstance(socket, _rustcord.GatewayClient) else None
+        )
         self.loop: asyncio.AbstractEventLoop = loop
 
         # an empty dispatcher to prevent crashes
@@ -372,9 +382,13 @@ class DiscordWebSocket:
 
     @property
     def open(self) -> bool:
+        if self._rust_ws is not None:
+            return self._rust_ws.is_open()
         return not self.socket.closed
 
     def is_ratelimited(self) -> bool:
+        if self._rust_ws is not None:
+            return self._rust_ws.is_ratelimited()
         return self._rate_limiter.is_ratelimited()
 
     def debug_log_receive(self, data: Dict[str, Any], /) -> None:
@@ -412,17 +426,32 @@ class DiscordWebSocket:
             url = gateway.with_query(
                 v=INTERNAL_API_VERSION,
                 encoding=encoding,
-                compress=utils._ActiveDecompressionContext.COMPRESSION_TYPE,
+                compress="zlib-stream",
             )
 
+        heartbeat_timeout = client._connection.heartbeat_timeout
         try:
-            socket = await client.http.ws_connect(str(url))
-        except aiohttp.WSServerHandshakeError as e:
+            socket = await _rustcord.GatewayClient.connect(
+                str(url), max_heartbeat_timeout=heartbeat_timeout
+            )
+        except _rustcord.GatewayHandshakeError as e:
             # If the server errors out while connecting while under a non-default URL
             # due to resume_gateway_url, then fallback to the older default
             # See #10511
-            if e.status >= 500 and gateway != cls.DEFAULT_GATEWAY:
-                socket = await client.http.ws_connect(str(cls.DEFAULT_GATEWAY))
+            status_str = str(e).split(":", 1)[0]
+            try:
+                status = int(status_str)
+            except ValueError:
+                status = 0
+            if status >= 500 and gateway != cls.DEFAULT_GATEWAY:
+                fallback_url = cls.DEFAULT_GATEWAY.with_query(
+                    v=INTERNAL_API_VERSION,
+                    encoding=encoding,
+                    **({"compress": "zlib-stream"} if compress else {}),
+                )
+                socket = await _rustcord.GatewayClient.connect(
+                    str(fallback_url), max_heartbeat_timeout=heartbeat_timeout
+                )
                 gateway = cls.DEFAULT_GATEWAY
                 resume = False
             else:
@@ -664,15 +693,120 @@ class DiscordWebSocket:
     @property
     def latency(self) -> float:
         """:class:`float`: Measures latency between a HEARTBEAT and a HEARTBEAT_ACK in seconds."""
+        if self._rust_ws is not None:
+            return self._rust_ws.latency()
         heartbeat = self._keep_alive
         return float("inf") if heartbeat is None else heartbeat.latency
 
     def _can_handle_close(self) -> bool:
+        if self._rust_ws is not None:
+            code = self._close_code
+            return code is None or code not in (1000, 4004, 4010, 4011, 4012, 4013, 4014)
         code = self._close_code or self.socket.close_code
         # If the socket is closed remotely with 1000 and it's not our own explicit close
         # then it's an improper close that should be handled and reconnected
         is_improper_close = self._close_code is None and self.socket.close_code == 1000
         return is_improper_close or code not in (1000, 4004, 4010, 4011, 4012, 4013, 4014)
+
+    def _dispatch_parsed_event(self, event: str, data: Dict[str, Any]) -> None:
+        if event == "READY":
+            self.session_id = data["session_id"]
+            self.gateway = yarl.URL(data["resume_gateway_url"])
+            _log.info(
+                "Shard ID %s has connected to Gateway (Session ID: %s).",
+                self.shard_id,
+                self.session_id,
+            )
+        elif event == "RESUMED":
+            # pass back the shard ID to the resumed handler
+            data["__shard_id__"] = self.shard_id
+            _log.info(
+                "Shard ID %s has successfully RESUMED session %s.", self.shard_id, self.session_id
+            )
+
+        try:
+            func = self._discord_parsers[event]
+        except KeyError:
+            _log.debug("Unknown event %s.", event)
+        else:
+            func(data)
+
+        # remove the dispatched listeners
+        removed = []
+        for index, entry in enumerate(self._dispatch_listeners):
+            if entry.event != event:
+                continue
+
+            future = entry.future
+            if future.cancelled():
+                removed.append(index)
+                continue
+
+            try:
+                valid = entry.predicate(data)
+            except Exception as exc:
+                future.set_exception(exc)
+                removed.append(index)
+            else:
+                if valid:
+                    ret = data if entry.result is None else entry.result(data)
+                    future.set_result(ret)
+                    removed.append(index)
+
+        for index in reversed(removed):
+            del self._dispatch_listeners[index]
+
+    async def _poll_rust_event(self) -> None:
+        assert self._rust_ws is not None
+        ev = await self._rust_ws.recv_event()
+        if ev is None:
+            code = self._close_code or 1000
+            if self._close_code is None:
+                raise ReconnectWebSocket(self.shard_id)
+            raise ConnectionClosed(
+                _RustWebSocketCloseShim(code, ""), shard_id=self.shard_id, code=code
+            )
+
+        kind = ev[0]
+        if kind == "hello":
+            self.log_receive(ev[2])
+            return
+        if kind == "heartbeat_ack":
+            self.log_receive(ev[2])
+            return
+        if kind == "dispatch":
+            _, event, data_json, raw_json, seq = ev
+            self.log_receive(raw_json)
+            if seq is not None:
+                self.sequence = seq
+            if event:
+                self._dispatch("socket_event_type", event)
+            data = utils._from_json(data_json)
+            self._dispatch_parsed_event(event, data)
+            return
+        if kind == "reconnect":
+            resume = bool(ev[1])
+            if not resume:
+                self.sequence = None
+                self.session_id = None
+                self.gateway = self.DEFAULT_GATEWAY
+                _log.info("Shard ID %s session has been invalidated.", self.shard_id)
+            raise ReconnectWebSocket(self.shard_id, resume=resume)
+        if kind == "timeout":
+            _log.debug("Timed out receiving packet. Attempting a reconnect.")
+            raise ReconnectWebSocket(self.shard_id)
+        if kind == "closed":
+            _, code, reason, can_reconnect = ev
+            effective_code = self._close_code or code
+            if can_reconnect and self._close_code is None:
+                _log.debug("Websocket closed with %s, attempting a reconnect.", effective_code)
+                raise ReconnectWebSocket(self.shard_id)
+            _log.debug("Websocket closed with %s, cannot reconnect.", effective_code)
+            raise ConnectionClosed(
+                _RustWebSocketCloseShim(effective_code, reason),
+                shard_id=self.shard_id,
+                code=effective_code,
+            )
 
     async def poll_event(self) -> None:
         """Polls for a DISPATCH event and handles the general gateway loop.
@@ -682,6 +816,9 @@ class DiscordWebSocket:
         ConnectionClosed
             The websocket connection was terminated for unhandled reasons.
         """
+        if self._rust_ws is not None:
+            await self._poll_rust_event()
+            return
         try:
             msg = await self.socket.receive(timeout=self._max_heartbeat_timeout)
             if msg.type is aiohttp.WSMsgType.TEXT:
@@ -718,28 +855,49 @@ class DiscordWebSocket:
                 raise ConnectionClosed(self.socket, shard_id=self.shard_id, code=code) from None
 
     async def debug_send(self, data: str, /) -> None:
+        if self._rust_ws is not None:
+            self._dispatch("socket_raw_send", data)
+            await self._rust_ws.send_text(data)
+            return
         await self._rate_limiter.block()
         self._dispatch("socket_raw_send", data)
         await self.socket.send_str(data)
 
     async def send(self, data: str, /) -> None:
+        if self._rust_ws is not None:
+            await self._rust_ws.send_text(data)
+            return
         await self._rate_limiter.block()
         await self.socket.send_str(data)
 
     async def send_as_json(self, data: Any) -> None:
         try:
             await self.send(utils._to_json(data))
-        except RuntimeError as exc:
+        except (RuntimeError, ConnectionResetError, OSError) as exc:
             if not self._can_handle_close():
-                raise ConnectionClosed(self.socket, shard_id=self.shard_id) from exc
+                shim = _RustWebSocketCloseShim(self._close_code or 1000, str(exc))
+                raise ConnectionClosed(
+                    shim if self._rust_ws is not None else self.socket,
+                    shard_id=self.shard_id,
+                    code=self._close_code,
+                ) from exc
 
     async def send_heartbeat(self, data: Any) -> None:
         # This bypasses the rate limit handling code since it has a higher priority
         try:
-            await self.socket.send_str(utils._to_json(data))
-        except RuntimeError as exc:
+            payload = utils._to_json(data)
+            if self._rust_ws is not None:
+                await self._rust_ws.send_heartbeat(payload)
+            else:
+                await self.socket.send_str(payload)
+        except (RuntimeError, ConnectionResetError, OSError) as exc:
             if not self._can_handle_close():
-                raise ConnectionClosed(self.socket, shard_id=self.shard_id) from exc
+                shim = _RustWebSocketCloseShim(self._close_code or 1000, str(exc))
+                raise ConnectionClosed(
+                    shim if self._rust_ws is not None else self.socket,
+                    shard_id=self.shard_id,
+                    code=self._close_code,
+                ) from exc
 
     async def change_presence(
         self,
@@ -828,7 +986,10 @@ class DiscordWebSocket:
             self._keep_alive = None
 
         self._close_code = code
-        await self.socket.close(code=code)
+        if self._rust_ws is not None:
+            await self._rust_ws.close(code, "")
+        else:
+            await self.socket.close(code=code)
 
 
 DVWS = TypeVar("DVWS", bound="DiscordVoiceWebSocket")

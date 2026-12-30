@@ -13,6 +13,7 @@ dashmap = "6.0"
 parking_lot = "0.12"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+futures-util = "0.3"
 flate2 = "1.0"
 ahash = "0.8"
 smallvec = { version = "1.13", features = ["serde"] }
