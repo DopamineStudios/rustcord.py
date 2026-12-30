@@ -404,10 +404,13 @@ async def test_from_client_no_fallback_on_4xx_or_when_already_default() -> None:
 
 @pytest.mark.asyncio
 async def test_close_codes_and_shard_info_is_closed() -> None:
+    send_close = asyncio.Event()
+
     async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.write(_encode_ws_text(json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}})))
         await writer.drain()
         await _read_ws_frame(reader)
+        await send_close.wait()
         writer.write(_encode_ws_close(4004, "Authentication failed"))
         await writer.drain()
 
@@ -429,6 +432,10 @@ async def test_close_codes_and_shard_info_is_closed() -> None:
 
         assert shard_info.is_closed() is False
         await ws.poll_event()  # HELLO
+        assert shard_info.is_closed() is False
+
+        send_close.set()
+
         with pytest.raises(ConnectionClosed) as closed_exc:
             await ws.poll_event()  # 4004 close
         assert closed_exc.value.code == 4004
