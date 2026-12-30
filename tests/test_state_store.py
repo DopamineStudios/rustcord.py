@@ -182,3 +182,118 @@ def test_connection_state_and_guild_cache_ownership() -> None:
     assert state._get_message(3) is None
     assert state._rust_store.message_count() == 0
     assert state._rust_store.message_order_count() == 0
+
+
+def test_guild_scoping_channel_and_role_isolation() -> None:
+    from types import SimpleNamespace
+
+    from rustcord.guild import Guild
+
+    state = ConnectionState(
+        dispatch=lambda *args, **kwargs: None,
+        handlers={},
+        hooks={},
+        http=None,  # type: ignore[arg-type]
+        intents=Intents.all(),
+    )
+
+    guild_a = Guild(
+        data={"id": "100", "name": "Guild A", "owner_id": "1"},  # type: ignore[typeddict-item]
+        state=state,
+    )
+    guild_b = Guild(
+        data={"id": "200", "name": "Guild B", "owner_id": "2"},  # type: ignore[typeddict-item]
+        state=state,
+    )
+    state._add_guild(guild_a)
+    state._add_guild(guild_b)
+
+    ch_a = SimpleNamespace(id=101, name="chan-a", type=0, guild=guild_a)
+    ch_b = SimpleNamespace(id=201, name="chan-b", type=0, guild=guild_b)
+    guild_a._add_channel(ch_a)  # type: ignore[arg-type]
+    guild_b._add_channel(ch_b)  # type: ignore[arg-type]
+
+    role_a = SimpleNamespace(
+        id=102,
+        name="role-a",
+        guild=guild_a,
+        colour=SimpleNamespace(value=0),
+        position=1,
+    )
+    role_b = SimpleNamespace(
+        id=202,
+        name="role-b",
+        guild=guild_b,
+        colour=SimpleNamespace(value=0),
+        position=1,
+    )
+    guild_a._add_role(role_a)  # type: ignore[arg-type]
+    guild_b._add_role(role_b)  # type: ignore[arg-type]
+
+    # Scoped lookups return corresponding objects
+    assert guild_a.get_channel(101) is ch_a
+    assert guild_b.get_channel(201) is ch_b
+    assert guild_a.get_role(102) is role_a
+    assert guild_b.get_role(202) is role_b
+
+    # Cross-guild lookups must return None
+    assert guild_a.get_channel(201) is None
+    assert guild_b.get_channel(101) is None
+    assert guild_a.get_role(202) is None
+    assert guild_b.get_role(102) is None
+    assert guild_a.get_channel(999999) is None
+    assert guild_a.get_role(999999) is None
+
+
+def test_remove_guild_evicts_thread_messages() -> None:
+    from types import SimpleNamespace
+
+    from rustcord.guild import Guild
+
+    state = ConnectionState(
+        dispatch=lambda *args, **kwargs: None,
+        handlers={},
+        hooks={},
+        http=None,  # type: ignore[arg-type]
+        intents=Intents.all(),
+        max_messages=10,
+    )
+
+    guild = Guild(
+        data={"id": "300", "name": "Guild With Thread", "owner_id": "1"},  # type: ignore[typeddict-item]
+        state=state,
+    )
+    state._add_guild(guild)
+
+    fake_thread = SimpleNamespace(id=399, name="thread-discussion", guild=guild)
+    author = SimpleNamespace(id=301, nick="Author")
+
+    # Thread message with channel_id 399 not registered in guild_channels
+    thread_msg = SimpleNamespace(
+        id=3001,
+        channel=fake_thread,
+        author=author,
+        content="thread reply",
+        guild=guild,
+    )
+    state._rust_store.put_message_obj(
+        thread_msg.id,
+        thread_msg.channel.id,
+        thread_msg.author.id,
+        thread_msg.content,
+        thread_msg,
+        guild.id,
+    )
+
+    assert state._get_message(3001) is thread_msg
+    assert state._rust_store.get_message_obj(3001) is thread_msg
+    assert state._rust_store.message_count() == 1
+
+    # Removing the guild must evict thread messages
+    state._remove_guild(guild)
+
+    assert state._get_message(3001) is None
+    assert state._rust_store.get_message_obj(3001) is None
+    assert state._rust_store.message_count() == 0
+    assert state._rust_store.message_order_count() == 0
+

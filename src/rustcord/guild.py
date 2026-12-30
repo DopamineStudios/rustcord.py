@@ -900,7 +900,8 @@ class Guild(Hashable):
         Optional[:class:`.abc.GuildChannel`]
             The returned channel or ``None`` if not found.
         """
-        return self._state._rust_store.get_channel_obj(channel_id)
+        ch = self._state._rust_store.get_channel_obj(channel_id)
+        return ch if ch is not None and ch.guild.id == self.id else None
 
     def get_thread(self, thread_id: int, /) -> Optional[Thread]:
         """Returns a thread with the given ID.
@@ -1101,7 +1102,8 @@ class Guild(Hashable):
         Optional[:class:`Role`]
             The role or ``None`` if not found.
         """
-        return self._state._rust_store.get_role_obj(role_id)
+        role = self._state._rust_store.get_role_obj(role_id)
+        return role if role is not None and role.guild.id == self.id else None
 
     @property
     def default_role(self) -> Role:

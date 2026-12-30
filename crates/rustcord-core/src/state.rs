@@ -166,9 +166,10 @@ impl StateStore {
 
         let mut removed_channels: Vec<u64> = Vec::new();
         let mut removed_messages: Vec<u64> = Vec::new();
+        let mut removed_message_set: HashSet<u64, RandomState> =
+            HashSet::with_hasher(RandomState::default());
+
         if let Some((_, channel_ids)) = self.guild_channels.remove(&guild_id) {
-            let mut removed_message_set: HashSet<u64, RandomState> =
-                HashSet::with_hasher(RandomState::default());
             removed_channels.reserve(channel_ids.len());
             for cid in channel_ids {
                 removed_channels.push(cid);
@@ -181,11 +182,39 @@ impl StateStore {
                     }
                 }
             }
-            if !removed_message_set.is_empty() {
-                self.message_order
-                    .lock()
-                    .retain(|&(_, mid)| !removed_message_set.contains(&mid));
+        }
+
+        // Evict any remaining thread or unindexed guild messages
+        let extra_orphans: Vec<(u64, u64)> = self
+            .messages_by_id
+            .iter()
+            .filter_map(|r| {
+                let msg = r.value();
+                if msg.guild_id == Some(guild_id) && !removed_message_set.contains(&msg.id) {
+                    Some((msg.channel_id, msg.id))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        for (cid, mid) in extra_orphans {
+            self.messages_by_id.remove(&mid);
+            if let Some(mut queue) = self.messages.get_mut(&cid) {
+                queue.retain(|m| m.id != mid);
+                if queue.is_empty() {
+                    drop(queue);
+                    self.messages.remove(&cid);
+                }
             }
+            removed_message_set.insert(mid);
+            removed_messages.push(mid);
+        }
+
+        if !removed_message_set.is_empty() {
+            self.message_order
+                .lock()
+                .retain(|&(_, mid)| !removed_message_set.contains(&mid));
         }
 
         (
@@ -501,7 +530,7 @@ mod tests {
         store.add_message(MessageData {
             id: 3,
             channel_id: 999,
-            guild_id: Some(789),
+            guild_id: Some(790),
             author_id: 123,
             content: "overflow".into(),
             timestamp: "now".into(),
@@ -693,5 +722,90 @@ mod tests {
         assert_eq!(store.messages_by_id.len(), 1);
         assert_eq!(store.message_order_len(), 1);
         assert!(store.get_message(2).is_some());
+    }
+
+    #[test]
+    fn test_remove_guild_evicts_thread_and_unindexed_messages() {
+        let store = StateStore::new(10);
+        store.add_guild(GuildData {
+            id: 100,
+            name: "Guild 100".into(),
+            owner_id: 1,
+            afk_channel_id: None,
+            afk_timeout: 300,
+            verification_level: 0,
+            default_message_notifications: 0,
+            explicit_content_filter: 0,
+            mfa_level: 0,
+            nsfw_level: 0,
+        });
+        store.add_channel(ChannelData {
+            id: 101,
+            guild_id: Some(100),
+            name: "indexed-channel".into(),
+            kind: 0,
+            position: 0,
+            topic: None,
+            nsfw: false,
+            last_message_id: None,
+            bitrate: None,
+            user_limit: None,
+        });
+
+        // Message in indexed guild channel
+        store.add_message(MessageData {
+            id: 1001,
+            channel_id: 101,
+            guild_id: Some(100),
+            author_id: 1,
+            content: "indexed message".into(),
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+
+        // Message in thread channel (not indexed in guild_channels)
+        store.add_message(MessageData {
+            id: 1002,
+            channel_id: 999,
+            guild_id: Some(100),
+            author_id: 1,
+            content: "thread message".into(),
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+
+        // Message in another guild
+        store.add_message(MessageData {
+            id: 2001,
+            channel_id: 201,
+            guild_id: Some(200),
+            author_id: 2,
+            content: "other guild message".into(),
+            timestamp: "now".into(),
+            edited_timestamp: None,
+            tts: false,
+            mention_everyone: false,
+        });
+
+        assert_eq!(store.messages_by_id.len(), 3);
+        assert_eq!(store.message_order_len(), 3);
+
+        let (removed_channels, _, _, removed_messages) = store.remove_guild(100);
+        assert_eq!(removed_channels, vec![101]);
+        assert!(removed_messages.contains(&1001));
+        assert!(removed_messages.contains(&1002));
+        assert_eq!(removed_messages.len(), 2);
+
+        assert!(store.get_message(1001).is_none());
+        assert!(store.get_message(1002).is_none());
+        assert!(store.get_message(2001).is_some());
+        assert_eq!(store.messages_by_id.len(), 1);
+        assert_eq!(store.message_order_len(), 1);
+        assert_eq!(store.get_messages(999).len(), 0);
+        assert_eq!(store.get_messages(101).len(), 0);
     }
 }
