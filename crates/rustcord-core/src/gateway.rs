@@ -167,7 +167,7 @@ impl GatewaySharedState {
 
     fn can_handle_close(&self, remote_code: Option<u16>) -> bool {
         let explicit = *self.close_code.lock();
-        let code = explicit.or(remote_code).unwrap_or(1000);
+        let code = explicit.or(remote_code).unwrap_or(1006);
         let is_improper_close = explicit.is_none() && remote_code == Some(1000);
         is_improper_close || !matches!(code, 1000 | 4004 | 4010 | 4011 | 4012 | 4013 | 4014)
     }
@@ -474,10 +474,14 @@ impl GatewayClient {
                                     Ok(None) => {}
                                     Err(e) => {
                                         driver_shared.open.store(false, Ordering::SeqCst);
+                                        let can_reconnect = driver_shared.can_handle_close(Some(4000));
+                                        if driver_shared.close_code.lock().is_none() {
+                                            *driver_shared.close_code.lock() = Some(4000);
+                                        }
                                         let _ = event_tx.send(GatewayEvent::Closed {
                                             code: 4000,
                                             reason: e.to_string(),
-                                            can_reconnect: true,
+                                            can_reconnect,
                                         });
                                         break;
                                     }
@@ -495,8 +499,11 @@ impl GatewayClient {
                                 let reason = frame_opt
                                     .map(|f| f.reason.to_string())
                                     .unwrap_or_default();
-                                driver_shared.open.store(false, Ordering::SeqCst);
                                 let can_reconnect = driver_shared.can_handle_close(Some(code));
+                                if driver_shared.close_code.lock().is_none() {
+                                    *driver_shared.close_code.lock() = Some(code);
+                                }
+                                driver_shared.open.store(false, Ordering::SeqCst);
                                 let _ = event_tx.send(GatewayEvent::Closed {
                                     code,
                                     reason,
@@ -508,8 +515,12 @@ impl GatewayClient {
                             Some(Err(e)) => {
                                 driver_shared.open.store(false, Ordering::SeqCst);
                                 let can_reconnect = driver_shared.can_handle_close(None);
+                                let code = if let Some(c) = *driver_shared.close_code.lock() { c } else { 1006 };
+                                if driver_shared.close_code.lock().is_none() {
+                                    *driver_shared.close_code.lock() = Some(code);
+                                }
                                 let _ = event_tx.send(GatewayEvent::Closed {
-                                    code: 1006,
+                                    code,
                                     reason: e.to_string(),
                                     can_reconnect,
                                 });
@@ -518,6 +529,9 @@ impl GatewayClient {
                             None => {
                                 driver_shared.open.store(false, Ordering::SeqCst);
                                 let can_reconnect = driver_shared.can_handle_close(Some(1000));
+                                if driver_shared.close_code.lock().is_none() {
+                                    *driver_shared.close_code.lock() = Some(1000);
+                                }
                                 let _ = event_tx.send(GatewayEvent::Closed {
                                     code: 1000,
                                     reason: String::new(),
@@ -553,6 +567,10 @@ impl GatewayClient {
 
     pub fn sequence(&self) -> Option<u64> {
         *self.shared.sequence.lock()
+    }
+
+    pub fn close_code(&self) -> Option<u16> {
+        *self.shared.close_code.lock()
     }
 
     pub fn session_id(&self) -> Option<String> {
@@ -733,6 +751,7 @@ where
             };
             let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
             let _ = ws_write.close().await;
+            shared.open.store(false, Ordering::SeqCst);
             let _ = event_tx.send(GatewayEvent::Reconnect { resume: true });
             Some(DriverControl::Stop)
         }
@@ -751,6 +770,7 @@ where
             };
             let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
             let _ = ws_write.close().await;
+            shared.open.store(false, Ordering::SeqCst);
             let _ = event_tx.send(GatewayEvent::Reconnect { resume });
             Some(DriverControl::Stop)
         }
@@ -1083,5 +1103,129 @@ mod tests {
             }
             other => panic!("Expected Handshake error, got {:?}", other),
         }
+    }
+
+    #[tokio::test]
+    async fn test_gateway_handshake_http_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            for status in [503, 404] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut req = vec![0u8; 512];
+                let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut req).await;
+                let resp = format!(
+                    "HTTP/1.1 {} Status\r\nContent-Length: 0\r\n\r\n",
+                    status
+                );
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, resp.as_bytes()).await;
+            }
+        });
+
+        let res1 = GatewayClient::connect(&format!("ws://{}", addr), 5.0).await;
+        let err1 = match res1 {
+            Ok(_) => panic!("Expected error"),
+            Err(e) => e,
+        };
+        match err1 {
+            GatewayError::Handshake { status, .. } => assert_eq!(status, 503),
+            other => panic!("Expected Handshake 503, got {:?}", other),
+        }
+
+        let res2 = GatewayClient::connect(&format!("ws://{}", addr), 5.0).await;
+        let err2 = match res2 {
+            Ok(_) => panic!("Expected error"),
+            Err(e) => e,
+        };
+        match err2 {
+            GatewayError::Handshake { status, .. } => assert_eq!(status, 404),
+            other => panic!("Expected Handshake 404, got {:?}", other),
+        }
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_close_codes_1000_1006_and_4000_to_4014() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let codes_to_test = vec![
+            (1000, true),
+            (1006, true),
+            (4000, true),
+            (4001, true),
+            (4004, false),
+            (4010, false),
+            (4014, false),
+        ];
+
+        let codes_clone = codes_to_test.clone();
+        let server = tokio::spawn(async move {
+            for (code, _expected_reconnect) in codes_clone {
+                let (stream, _) = listener.accept().await.unwrap();
+                if code == 1006 {
+                    let mut ws = accept_async(stream).await.unwrap();
+                    let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
+                    let _ = ws.send(WsMessage::Text(hello)).await;
+                    let _ = ws.next().await;
+                    drop(ws);
+                } else if code == 1000 {
+                    let mut ws = accept_async(stream).await.unwrap();
+                    let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
+                    let _ = ws.send(WsMessage::Text(hello)).await;
+                    let _ = ws.next().await;
+                    let _ = ws.close(Some(CloseFrame { code: CloseCode::from(1000), reason: "remote-1000".into() })).await;
+                } else {
+                    let mut ws = accept_async(stream).await.unwrap();
+                    let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
+                    let _ = ws.send(WsMessage::Text(hello)).await;
+                    let _ = ws.next().await;
+                    let _ = ws.close(Some(CloseFrame { code: CloseCode::from(code), reason: format!("reason-{}", code).into() })).await;
+                }
+            }
+        });
+
+        for (code, expected_reconnect) in codes_to_test {
+            let client = GatewayClient::connect(&format!("ws://{}", addr), 5.0).await.unwrap();
+            let _ = client.recv_event().await; // HELLO
+            let ev = client.recv_event().await;
+            match ev {
+                Some(GatewayEvent::Closed { code: c, can_reconnect, .. }) => {
+                    assert_eq!(c, code);
+                    assert_eq!(can_reconnect, expected_reconnect);
+                    assert_eq!(client.close_code(), Some(code));
+                    assert!(!client.is_open());
+                }
+                other => panic!("Expected Closed for code {}, got {:?}", code, other),
+            }
+        }
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_open_false_before_reconnect_event() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+            let _ = ws.next().await;
+            ws.send(WsMessage::Text(r#"{"op":7}"#.to_string())).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        });
+
+        let client = GatewayClient::connect(&format!("ws://{}", addr), 5.0).await.unwrap();
+        let _ = client.recv_event().await; // HELLO
+        let ev = client.recv_event().await.unwrap();
+        assert!(matches!(ev, GatewayEvent::Reconnect { resume: true }));
+        assert!(!client.is_open());
+
+        server.await.unwrap();
     }
 }

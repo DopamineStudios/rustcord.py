@@ -241,16 +241,16 @@ class ConnectionClosed(ClientException):
 
     def __init__(
         self,
-        socket: ClientWebSocketResponse,
+        socket: Any,
         *,
         shard_id: Optional[int],
         code: Optional[int] = None,
+        reason: Optional[str] = None,
     ):
         # This exception is just the same exception except
         # reconfigured to subclass ClientException for users
-        self.code: int = code or socket.close_code or -1
-        # aiohttp doesn't seem to consistently provide close reason
-        self.reason: str = ""
+        self.code: int = code or getattr(socket, "close_code", None) or -1
+        self.reason: str = reason if reason is not None else getattr(socket, "reason", "") or ""
         self.shard_id: Optional[int] = shard_id
         super().__init__(f"Shard ID {self.shard_id} WebSocket closed with {self.code}")
 

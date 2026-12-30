@@ -264,3 +264,174 @@ async def test_discord_websocket_from_client_compression_negotiation() -> None:
         await ws.poll_event()  # READY
         assert ws.session_id == "sess-comp"
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_from_client_default_gateway_fallback_on_5xx() -> None:
+    async def _on_conn_502(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        resp = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
+        writer.write(resp.encode("ascii"))
+        await writer.drain()
+
+    async def _on_conn_default(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw_req = await reader.readuntil(b"\r\n\r\n")
+        key = ""
+        for line in raw_req.decode("latin1").split("\r\n"):
+            if line.lower().startswith("sec-websocket-key:"):
+                key = line.split(":", 1)[1].strip()
+                break
+        resp = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {_ws_accept_key(key)}\r\n\r\n"
+        )
+        writer.write(resp.encode("ascii"))
+        await writer.drain()
+        writer.write(_encode_ws_text(json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}})))
+        await writer.drain()
+        await _read_ws_frame(reader)  # heartbeat
+        writer.write(_encode_ws_text(json.dumps({"op": 11})))
+        await writer.drain()
+        _, frame_payload = await _read_ws_frame(reader)  # identify
+        ident_json = json.loads(frame_payload)
+        assert ident_json["op"] == 2  # IDENTIFY, not RESUME
+        writer.write(
+            _encode_ws_text(
+                json.dumps(
+                    {
+                        "op": 0,
+                        "s": 1,
+                        "t": "READY",
+                        "d": {
+                            "session_id": "sess-fallback",
+                            "resume_gateway_url": "wss://resume.discord.test",
+                        },
+                    }
+                )
+            )
+        )
+        await writer.drain()
+        await asyncio.sleep(0.1)
+
+    server_502 = await asyncio.start_server(_on_conn_502, "127.0.0.1", 0)
+    port_502 = server_502.sockets[0].getsockname()[1]
+
+    server_default = await asyncio.start_server(_on_conn_default, "127.0.0.1", 0)
+    port_default = server_default.sockets[0].getsockname()[1]
+
+    orig_default = DiscordWebSocket.DEFAULT_GATEWAY
+    DiscordWebSocket.DEFAULT_GATEWAY = yarl.URL(f"ws://127.0.0.1:{port_default}")
+
+    try:
+        class DummyHttp:
+            token = "Bot test"
+        class DummyState:
+            heartbeat_timeout = 60.0
+            shard_count = 1
+            parsers = {"READY": lambda d: None}
+            async def call_hooks(self, *args, **kwargs): pass
+            def _update_references(self, ws): pass
+            _activity = None
+            _status = None
+            _intents = None
+        class DummyClient:
+            http = DummyHttp()
+            _connection = DummyState()
+            loop = asyncio.get_running_loop()
+            _enable_debug_events = False
+            def dispatch(self, *args, **kwargs): pass
+
+        client = DummyClient()
+        non_default_url = yarl.URL(f"ws://127.0.0.1:{port_502}")
+        ws = await DiscordWebSocket.from_client(
+            client, gateway=non_default_url, session="old-sess", sequence=42, resume=True, compress=True
+        )
+        assert ws.gateway == DiscordWebSocket.DEFAULT_GATEWAY
+        await ws.poll_event()  # HEARTBEAT_ACK
+        await ws.poll_event()  # READY
+        assert ws.session_id == "sess-fallback"
+        await ws.close()
+    finally:
+        DiscordWebSocket.DEFAULT_GATEWAY = orig_default
+        server_502.close()
+        server_default.close()
+        await server_502.wait_closed()
+        await server_default.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_from_client_no_fallback_on_4xx_or_when_already_default() -> None:
+    async def _on_conn_403(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"
+        writer.write(resp.encode("ascii"))
+        await writer.drain()
+
+    server_403 = await asyncio.start_server(_on_conn_403, "127.0.0.1", 0)
+    port_403 = server_403.sockets[0].getsockname()[1]
+
+    try:
+        class DummyHttp:
+            token = "Bot test"
+        class DummyState:
+            heartbeat_timeout = 60.0
+            shard_count = 1
+            parsers = {}
+            async def call_hooks(self, *args, **kwargs): pass
+            def _update_references(self, ws): pass
+            _activity = None
+            _status = None
+            _intents = None
+        class DummyClient:
+            http = DummyHttp()
+            _connection = DummyState()
+            loop = asyncio.get_running_loop()
+            _enable_debug_events = False
+            def dispatch(self, *args, **kwargs): pass
+
+        client = DummyClient()
+        url_403 = yarl.URL(f"ws://127.0.0.1:{port_403}")
+        with pytest.raises(rust_ext.GatewayHandshakeError) as exc_info:
+            await DiscordWebSocket.from_client(client, gateway=url_403)
+        assert isinstance(exc_info.value, OSError)
+        assert "403" in str(exc_info.value)
+    finally:
+        server_403.close()
+        await server_403.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_close_codes_and_shard_info_is_closed() -> None:
+    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(_encode_ws_text(json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}})))
+        await writer.drain()
+        await _read_ws_frame(reader)
+        writer.write(_encode_ws_close(4004, "Authentication failed"))
+        await writer.drain()
+
+    server, port = await _start_ws_server(handler)
+    async with server:
+        rust_ws = await rust_ext.GatewayClient.connect(f"ws://127.0.0.1:{port}", 5.0)
+        ws = DiscordWebSocket(rust_ws, loop=asyncio.get_running_loop())
+        ws.shard_id = 2
+        ws._discord_parsers = {}
+
+        class ShardStub:
+            def __init__(self, ws_obj, shard_id=2):
+                self.ws = ws_obj
+                self.id = shard_id
+
+        shard_stub = ShardStub(ws)
+        from rustcord.shard import ShardInfo
+        shard_info = ShardInfo(shard_stub, 4)
+
+        assert shard_info.is_closed() is False
+        await ws.poll_event()  # HELLO
+        with pytest.raises(ConnectionClosed) as closed_exc:
+            await ws.poll_event()  # 4004 close
+        assert closed_exc.value.code == 4004
+        assert closed_exc.value.reason == "Authentication failed"
+        assert closed_exc.value.shard_id == 2
+        assert shard_info.is_closed() is True

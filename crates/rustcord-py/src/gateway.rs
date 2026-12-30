@@ -1,9 +1,9 @@
-use pyo3::exceptions::{PyConnectionResetError, PyException, PyOSError, PyValueError};
+use pyo3::exceptions::{PyConnectionResetError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use rustcord_core::gateway::{GatewayClient, GatewayError, GatewayEvent};
 
-pyo3::create_exception!(_rustcord, GatewayHandshakeError, PyException);
+pyo3::create_exception!(_rustcord, GatewayHandshakeError, PyOSError);
 
 fn map_gateway_err(err: GatewayError) -> PyErr {
     match err {
@@ -62,6 +62,10 @@ impl PyGatewayClient {
 
     fn sequence(&self) -> Option<u64> {
         self.inner.sequence()
+    }
+
+    fn close_code(&self) -> Option<u16> {
+        self.inner.close_code()
     }
 
     fn session_id(&self) -> Option<String> {

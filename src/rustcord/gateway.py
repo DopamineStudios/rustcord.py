@@ -710,8 +710,10 @@ class DiscordWebSocket:
 
     def _can_handle_close(self) -> bool:
         if self._rust_ws is not None:
-            code = self._close_code
-            return code is None or code not in (1000, 4004, 4010, 4011, 4012, 4013, 4014)
+            rust_code = self._rust_ws.close_code()
+            code = self._close_code or rust_code
+            is_improper_close = self._close_code is None and rust_code == 1000
+            return is_improper_close or code not in (1000, 4004, 4010, 4011, 4012, 4013, 4014)
         code = self._close_code or self.socket.close_code
         # If the socket is closed remotely with 1000 and it's not our own explicit close
         # then it's an improper close that should be handled and reconnected
@@ -770,11 +772,15 @@ class DiscordWebSocket:
         assert self._rust_ws is not None
         ev = await self._rust_ws.recv_event()
         if ev is None:
-            code = self._close_code or 1000
-            if self._close_code is None:
+            rust_code = self._rust_ws.close_code()
+            code = self._close_code or rust_code or 1000
+            if self._can_handle_close():
                 raise ReconnectWebSocket(self.shard_id)
             raise ConnectionClosed(
-                _RustWebSocketCloseShim(code, ""), shard_id=self.shard_id, code=code
+                _RustWebSocketCloseShim(code, ""),
+                shard_id=self.shard_id,
+                code=code,
+                reason="",
             )
 
         kind = ev[0]
@@ -808,7 +814,7 @@ class DiscordWebSocket:
         if kind == "closed":
             _, code, reason, can_reconnect = ev
             effective_code = self._close_code or code
-            if can_reconnect and self._close_code is None:
+            if can_reconnect and self._can_handle_close():
                 _log.debug("Websocket closed with %s, attempting a reconnect.", effective_code)
                 raise ReconnectWebSocket(self.shard_id)
             _log.debug("Websocket closed with %s, cannot reconnect.", effective_code)
@@ -816,6 +822,7 @@ class DiscordWebSocket:
                 _RustWebSocketCloseShim(effective_code, reason),
                 shard_id=self.shard_id,
                 code=effective_code,
+                reason=reason,
             )
 
     async def poll_event(self) -> None:
