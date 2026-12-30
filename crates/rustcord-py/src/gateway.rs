@@ -27,16 +27,23 @@ pub struct PyGatewayClient {
 #[pymethods]
 impl PyGatewayClient {
     #[staticmethod]
-    #[pyo3(signature = (url, max_heartbeat_timeout = 60.0))]
+    #[pyo3(signature = (url, max_heartbeat_timeout = 60.0, compress = None))]
     fn connect<'py>(
         py: Python<'py>,
         url: String,
         max_heartbeat_timeout: f64,
+        compress: Option<String>,
     ) -> PyResult<Bound<'py, PyAny>> {
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let client = GatewayClient::connect(&url, max_heartbeat_timeout)
-                .await
-                .map_err(map_gateway_err)?;
+            let client = GatewayClient::connect_with_compression(
+                &url,
+                max_heartbeat_timeout,
+                compress.as_deref(),
+                120,
+                60.0,
+            )
+            .await
+            .map_err(map_gateway_err)?;
             Ok(Self { inner: client })
         })
     }

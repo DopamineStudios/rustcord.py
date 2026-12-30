@@ -420,19 +420,27 @@ class DiscordWebSocket:
 
         gateway = gateway or cls.DEFAULT_GATEWAY
 
+        compress_mode = (
+            getattr(utils._ActiveDecompressionContext, "COMPRESSION_TYPE", "zlib-stream")
+            if compress
+            else None
+        )
+
         if not compress:
             url = gateway.with_query(v=INTERNAL_API_VERSION, encoding=encoding)
         else:
             url = gateway.with_query(
                 v=INTERNAL_API_VERSION,
                 encoding=encoding,
-                compress="zlib-stream",
+                compress=compress_mode,
             )
 
         heartbeat_timeout = client._connection.heartbeat_timeout
         try:
             socket = await _rustcord.GatewayClient.connect(
-                str(url), max_heartbeat_timeout=heartbeat_timeout
+                str(url),
+                max_heartbeat_timeout=heartbeat_timeout,
+                compress=compress_mode,
             )
         except _rustcord.GatewayHandshakeError as e:
             # If the server errors out while connecting while under a non-default URL
@@ -447,10 +455,12 @@ class DiscordWebSocket:
                 fallback_url = cls.DEFAULT_GATEWAY.with_query(
                     v=INTERNAL_API_VERSION,
                     encoding=encoding,
-                    **({"compress": "zlib-stream"} if compress else {}),
+                    **({"compress": compress_mode} if compress_mode else {}),
                 )
                 socket = await _rustcord.GatewayClient.connect(
-                    str(fallback_url), max_heartbeat_timeout=heartbeat_timeout
+                    str(fallback_url),
+                    max_heartbeat_timeout=heartbeat_timeout,
+                    compress=compress_mode,
                 )
                 gateway = cls.DEFAULT_GATEWAY
                 resume = False

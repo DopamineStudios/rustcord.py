@@ -8,6 +8,7 @@ import struct
 from typing import Any, List, Tuple
 
 import pytest
+import yarl
 import rustcord._rustcord as rust_ext
 from rustcord.errors import ConnectionClosed
 from rustcord.gateway import DiscordWebSocket, ReconnectWebSocket
@@ -189,3 +190,77 @@ async def test_rust_gateway_invalid_session_and_fatal_close() -> None:
             await ws2.poll_event()
         assert closed_exc.value.code == 4004
         assert closed_exc.value.shard_id == 1
+
+
+@pytest.mark.asyncio
+async def test_discord_websocket_from_client_compression_negotiation() -> None:
+    async def _on_conn(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw_req = await reader.readuntil(b"\r\n\r\n")
+        req_line = raw_req.decode("latin1").split("\r\n")[0]
+        assert "compress=" in req_line
+        key = ""
+        for line in raw_req.decode("latin1").split("\r\n"):
+            if line.lower().startswith("sec-websocket-key:"):
+                key = line.split(":", 1)[1].strip()
+                break
+        resp = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {_ws_accept_key(key)}\r\n\r\n"
+        )
+        writer.write(resp.encode("ascii"))
+        await writer.drain()
+
+        writer.write(_encode_ws_text(json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}})))
+        await writer.drain()
+        await _read_ws_frame(reader)  # heartbeat
+        writer.write(_encode_ws_text(json.dumps({"op": 11})))
+        await writer.drain()
+        await _read_ws_frame(reader)  # identify
+        writer.write(
+            _encode_ws_text(
+                json.dumps(
+                    {
+                        "op": 0,
+                        "s": 1,
+                        "t": "READY",
+                        "d": {
+                            "session_id": "sess-comp",
+                            "resume_gateway_url": "wss://resume.discord.test",
+                        },
+                    }
+                )
+            )
+        )
+        await writer.drain()
+        await asyncio.sleep(0.1)
+
+    server = await asyncio.start_server(_on_conn, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        class DummyHttp:
+            token = "Bot test"
+        class DummyState:
+            heartbeat_timeout = 60.0
+            shard_count = 1
+            parsers = {"READY": lambda d: None}
+            async def call_hooks(self, *args, **kwargs): pass
+            def _update_references(self, ws): pass
+            _activity = None
+            _status = None
+            _intents = None
+        class DummyClient:
+            http = DummyHttp()
+            _connection = DummyState()
+            loop = asyncio.get_running_loop()
+            _enable_debug_events = False
+            def dispatch(self, *args, **kwargs): pass
+
+        client = DummyClient()
+        gateway_url = yarl.URL(f"ws://127.0.0.1:{port}")
+        ws = await DiscordWebSocket.from_client(client, gateway=gateway_url, compress=True)
+        await ws.poll_event()  # HEARTBEAT_ACK
+        await ws.poll_event()  # READY
+        assert ws.session_id == "sess-comp"
+        await ws.close()

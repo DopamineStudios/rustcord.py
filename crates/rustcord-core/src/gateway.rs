@@ -227,6 +227,54 @@ impl ZlibStreamDecompressor {
     }
 }
 
+struct ZstdStreamDecompressor;
+
+impl ZstdStreamDecompressor {
+    fn new() -> Self {
+        Self
+    }
+
+    fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
+        let decoded = zstd::stream::decode_all(data)
+            .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
+        String::from_utf8(decoded)
+            .map(Some)
+            .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
+    }
+}
+
+enum TransportDecompressor {
+    None,
+    ZlibStream(ZlibStreamDecompressor),
+    ZstdStream(ZstdStreamDecompressor),
+}
+
+impl TransportDecompressor {
+    fn new(compress_param: Option<&str>) -> Result<Self, GatewayError> {
+        match compress_param {
+            Some("none") | Some("false") => Ok(TransportDecompressor::None),
+            None | Some("zlib-stream") | Some("") => Ok(TransportDecompressor::ZlibStream(ZlibStreamDecompressor::new())),
+            Some("zstd-stream") => Ok(TransportDecompressor::ZstdStream(ZstdStreamDecompressor::new())),
+            Some(other) => Err(GatewayError::Handshake {
+                status: 400,
+                message: format!("Unsupported compression mode: {}", other),
+            }),
+        }
+    }
+
+    fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
+        match self {
+            TransportDecompressor::None => {
+                String::from_utf8(data.to_vec())
+                    .map(Some)
+                    .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
+            }
+            TransportDecompressor::ZlibStream(d) => d.decompress(data),
+            TransportDecompressor::ZstdStream(d) => d.decompress(data),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct GatewayClient {
     outbound_tx: mpsc::UnboundedSender<OutboundMsg>,
@@ -240,7 +288,7 @@ impl GatewayClient {
         url: &str,
         max_heartbeat_timeout_secs: f64,
     ) -> Result<Self, GatewayError> {
-        Self::connect_with_ratelimit(url, max_heartbeat_timeout_secs, 120, 60.0).await
+        Self::connect_with_compression(url, max_heartbeat_timeout_secs, None, 120, 60.0).await
     }
 
     pub async fn connect_with_ratelimit(
@@ -249,6 +297,31 @@ impl GatewayClient {
         max_events: u32,
         window_secs: f64,
     ) -> Result<Self, GatewayError> {
+        Self::connect_with_compression(url, max_heartbeat_timeout_secs, None, max_events, window_secs).await
+    }
+
+    pub async fn connect_with_compression(
+        url: &str,
+        max_heartbeat_timeout_secs: f64,
+        compress: Option<&str>,
+        max_events: u32,
+        window_secs: f64,
+    ) -> Result<Self, GatewayError> {
+        let parsed_url = reqwest::Url::parse(url).map_err(|e| GatewayError::Handshake {
+            status: 400,
+            message: format!("Invalid URL: {}", e),
+        })?;
+
+        let compress_str = match compress {
+            Some(s) => Some(s.to_string()),
+            None => parsed_url
+                .query_pairs()
+                .find(|(k, _)| k == "compress")
+                .map(|(_, v)| v.into_owned()),
+        };
+
+        let decompressor = TransportDecompressor::new(compress_str.as_deref())?;
+
         let (ws_stream, _resp) = connect_async(url).await.map_err(|err| match err {
             WsError::Http(resp) => GatewayError::Handshake {
                 status: resp.status().as_u16(),
@@ -270,7 +343,7 @@ impl GatewayClient {
         let max_timeout = Duration::from_secs_f64(max_heartbeat_timeout_secs.max(1.0));
 
         let handle = tokio::spawn(async move {
-            let mut decompressor = ZlibStreamDecompressor::new();
+            let mut decompressor = decompressor;
             let mut heartbeat_interval: Option<Duration> = None;
             let mut next_heartbeat_at: Option<Instant> = None;
             let mut last_recv = Instant::now();
@@ -903,5 +976,112 @@ mod tests {
         let start = Instant::now();
         rl.acquire().await;
         assert!(start.elapsed() >= Duration::from_millis(40));
+    }
+
+    #[tokio::test]
+    async fn test_gateway_zstd_stream_compression() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+
+            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 100 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+
+            let _ = ws.next().await.unwrap().unwrap();
+            ws.send(WsMessage::Text(r#"{"op":11}"#.to_string())).await.unwrap();
+
+            loop {
+                let msg = ws.next().await.unwrap().unwrap();
+                let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                if v["op"] == 2 {
+                    let ready = serde_json::json!({
+                        "op": 0,
+                        "s": 2,
+                        "t": "READY",
+                        "d": {
+                            "session_id": "sess-zstd",
+                            "resume_gateway_url": "wss://resume.example"
+                        }
+                    })
+                    .to_string();
+                    let compressed = zstd::stream::encode_all(ready.as_bytes(), 3).unwrap();
+                    ws.send(WsMessage::Binary(compressed)).await.unwrap();
+                    break;
+                }
+            }
+
+            while let Some(Ok(msg)) = ws.next().await {
+                if let WsMessage::Close(_) = msg {
+                    break;
+                }
+            }
+        });
+
+        let client = GatewayClient::connect_with_compression(
+            &format!("ws://{}/?compress=zstd-stream", addr),
+            5.0,
+            Some("zstd-stream"),
+            120,
+            60.0,
+        )
+        .await
+        .unwrap();
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Hello { .. } => {}
+            other => panic!("Expected Hello, got {:?}", other),
+        }
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::HeartbeatAck { .. } => {}
+            other => panic!("Expected HeartbeatAck, got {:?}", other),
+        }
+
+        client
+            .send_identify("Bot token", "linux", None, None, 250, None, true)
+            .await
+            .unwrap();
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Dispatch { event, sequence, .. } => {
+                assert_eq!(event, "READY");
+                assert_eq!(sequence, Some(2));
+                assert_eq!(client.session_id().as_deref(), Some("sess-zstd"));
+            }
+            other => panic!("Expected READY dispatch, got {:?}", other),
+        }
+
+        client.close(1000, "done".to_string()).await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_unsupported_compression() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let res = GatewayClient::connect_with_compression(
+            &format!("ws://{}/?compress=unsupported-compression", addr),
+            5.0,
+            None,
+            120,
+            60.0,
+        )
+        .await;
+
+        assert!(res.is_err());
+        let err = match res {
+            Ok(_) => panic!("Expected error, got Ok"),
+            Err(e) => e,
+        };
+        match err {
+            GatewayError::Handshake { status, message } => {
+                assert_eq!(status, 400);
+                assert!(message.contains("Unsupported compression mode"));
+            }
+            other => panic!("Expected Handshake error, got {:?}", other),
+        }
     }
 }

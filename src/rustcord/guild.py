@@ -850,7 +850,9 @@ class Guild(Hashable):
             return ((k.position, k.id) if k else (-1, -1), v)
 
         _get = self.get_channel
-        as_list: List[ByCategoryItem] = [(_get(k) if k is not None else None, v) for k, v in grouped.items()]  # type: ignore
+        as_list: List[ByCategoryItem] = [
+            (_get(k) if k is not None else None, v) for k, v in grouped.items()
+        ]  # type: ignore
         as_list.sort(key=key)
         for _, channels in as_list:
             channels.sort(key=lambda c: (c._sorting_bucket, c.position, c.id))
