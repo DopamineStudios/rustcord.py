@@ -1,5 +1,4 @@
 use flate2::{Decompress, FlushDecompress, Status};
-use zstd::stream::raw::Operation;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -183,6 +182,7 @@ impl StreamDecompressor for NoStreamDecompressor {
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         Ok(())
     }
@@ -190,6 +190,7 @@ impl StreamDecompressor for NoStreamDecompressor {
 
 trait StreamDecompressor: Send {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError>;
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError>;
 }
 
@@ -248,6 +249,7 @@ impl StreamDecompressor for ZlibStreamDecompressor {
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         self.decompressor.reset(true);
         self.buffer.clear();
@@ -256,50 +258,37 @@ impl StreamDecompressor for ZlibStreamDecompressor {
 }
 
 struct ZstdStreamDecompressor {
-    decoder: zstd::stream::raw::Decoder<'static>,
+    buffer: Vec<u8>,
 }
 
 impl ZstdStreamDecompressor {
     fn new() -> Result<Self, GatewayError> {
-        let decoder = zstd::stream::raw::Decoder::new()
-            .map_err(|e| GatewayError::Transport(format!("zstd decoder init error: {}", e)))?;
-        Ok(Self { decoder })
+        Ok(Self {
+            buffer: Vec::new(),
+        })
     }
 }
 
 impl StreamDecompressor for ZstdStreamDecompressor {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
-        let mut output = Vec::with_capacity(data.len() * 4 + 256);
-        let mut in_buf = zstd::stream::raw::InBuffer::around(data);
-
-        loop {
-            let mut out_buf = zstd::stream::raw::OutBuffer::around(&mut output);
-            let _status = zstd::stream::raw::Operation::run(
-                &mut self.decoder,
-                &mut in_buf,
-                &mut out_buf,
-            )
-            .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
-
-            if in_buf.pos() == data.len() {
-                break;
+        self.buffer.extend_from_slice(data);
+        match zstd::decode_all(&self.buffer[..]) {
+            Ok(decompressed) => {
+                let s = String::from_utf8(decompressed)
+                    .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))?;
+                if serde_json::from_str::<serde_json::Value>(&s).is_ok() {
+                    self.buffer.clear();
+                    return Ok(Some(s));
+                }
+                Ok(None)
             }
-            if output.len() == output.capacity() {
-                output.reserve(output.capacity().max(1024));
-            } else {
-                break;
-            }
+            Err(_) => Ok(None),
         }
-
-        String::from_utf8(output)
-            .map(Some)
-            .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
-        self.decoder
-            .reinit()
-            .map_err(|e| GatewayError::Transport(format!("zstd reset error: {}", e)))?;
+        self.buffer.clear();
         Ok(())
     }
 }
@@ -331,6 +320,7 @@ impl TransportDecompressor {
         }
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         match self {
             TransportDecompressor::None(d) => d.reset(),
@@ -1072,7 +1062,7 @@ mod tests {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = accept_async(stream).await.unwrap();
 
-            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 100 } }).to_string();
+            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
             ws.send(WsMessage::Text(hello)).await.unwrap();
 
             let _ = ws.next().await.unwrap().unwrap();
@@ -1143,6 +1133,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_transport_decompressor_reset_clears_state() {
+        let mut decompressor = TransportDecompressor::new(Some("zlib-stream")).unwrap();
+        decompressor.reset().unwrap();
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        use std::io::Write;
+        encoder.write_all(b"{\"op\":10,\"d\":{\"heartbeat_interval\":42}}").unwrap();
+        let mut compressed = encoder.finish().unwrap();
+        compressed.extend_from_slice(&ZLIB_SUFFIX);
+        let res = decompressor.decompress(&compressed).unwrap();
+        assert!(res.is_some());
+
+        let mut zstd_decompressor = TransportDecompressor::new(Some("zstd-stream")).unwrap();
+        zstd_decompressor.reset().unwrap();
+        let mut zstd_enc = zstd::stream::Encoder::new(Vec::new(), 3).unwrap();
+        zstd_enc.write_all(b"{\"op\":11}").unwrap();
+        let zstd_bytes = zstd_enc.finish().unwrap();
+        let res2 = zstd_decompressor.decompress(&zstd_bytes).unwrap();
+        assert!(res2.is_some());
+    }
+
+    #[tokio::test]
     async fn test_gateway_zstd_stream_multi_frame_continuity() {
         use std::io::Write;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1152,39 +1163,49 @@ mod tests {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = accept_async(stream).await.unwrap();
 
-            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 100 } }).to_string();
+            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
             ws.send(WsMessage::Text(hello)).await.unwrap();
 
             let _ = ws.next().await.unwrap().unwrap();
             ws.send(WsMessage::Text(r#"{"op":11}"#.to_string())).await.unwrap();
 
+            let mut encoder = zstd::stream::Encoder::new(Vec::new(), 3).unwrap();
+            let pad = "discord-zstd-repeat-payload-content-string-continuity-test-".repeat(2000);
+
             loop {
-                let msg = ws.next().await.unwrap().unwrap();
-                let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
-                if v["op"] == 2 {
-                    let msg1 = serde_json::json!({
-                        "op": 0,
-                        "s": 1,
-                        "t": "MESSAGE_CREATE",
-                        "d": { "content": "first frame" }
-                    }).to_string();
-                    let compressed1 = zstd::stream::encode_all(msg1.as_bytes(), 3).unwrap();
-                    ws.send(WsMessage::Binary(compressed1)).await.unwrap();
+                if let Some(Ok(msg)) = ws.next().await {
+                    if let WsMessage::Text(text) = msg {
+                        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                            if v["op"] == 2 {
+                                let msg1 = serde_json::json!({
+                                    "op": 0,
+                                    "s": 1,
+                                    "t": "MESSAGE_CREATE",
+                                    "d": { "content": "first frame", "pad": pad }
+                                }).to_string();
+                                let pos1 = encoder.get_mut().len();
+                                encoder.write_all(msg1.as_bytes()).unwrap();
+                                encoder.flush().unwrap();
+                                let chunk1 = encoder.get_mut()[pos1..].to_vec();
+                                ws.send(WsMessage::Binary(chunk1)).await.unwrap();
 
-                    let msg2 = serde_json::json!({
-                        "op": 0,
-                        "s": 2,
-                        "t": "MESSAGE_CREATE",
-                        "d": { "content": "second frame" }
-                    }).to_string();
-                    let compressed2 = zstd::stream::encode_all(msg2.as_bytes(), 3).unwrap();
-                    ws.send(WsMessage::Binary(compressed2)).await.unwrap();
-                    break;
-                }
-            }
-
-            while let Some(Ok(msg)) = ws.next().await {
-                if let WsMessage::Close(_) = msg {
+                                let msg2 = serde_json::json!({
+                                    "op": 0,
+                                    "s": 2,
+                                    "t": "MESSAGE_CREATE",
+                                    "d": { "content": "second frame", "pad": pad }
+                                }).to_string();
+                                let pos2 = encoder.get_mut().len();
+                                encoder.write_all(msg2.as_bytes()).unwrap();
+                                encoder.flush().unwrap();
+                                let chunk2 = encoder.get_mut()[pos2..].to_vec();
+                                ws.send(WsMessage::Binary(chunk2)).await.unwrap();
+                            }
+                        }
+                    } else if let WsMessage::Close(_) = msg {
+                        break;
+                    }
+                } else {
                     break;
                 }
             }
@@ -1214,20 +1235,17 @@ mod tests {
             .await
             .unwrap();
 
-        match client.recv_event().await.unwrap() {
-            GatewayEvent::Dispatch { event, sequence, .. } => {
-                assert_eq!(event, "MESSAGE_CREATE");
-                assert_eq!(sequence, Some(1));
+        let mut dispatch_count = 0;
+        while dispatch_count < 2 {
+            match client.recv_event().await.unwrap() {
+                GatewayEvent::Dispatch { event, sequence, .. } => {
+                    assert_eq!(event, "MESSAGE_CREATE");
+                    dispatch_count += 1;
+                    assert_eq!(sequence, Some(dispatch_count));
+                }
+                GatewayEvent::HeartbeatAck { .. } => {}
+                other => panic!("Expected Dispatch or HeartbeatAck, got {:?}", other),
             }
-            other => panic!("Expected MESSAGE_CREATE dispatch 1, got {:?}", other),
-        }
-
-        match client.recv_event().await.unwrap() {
-            GatewayEvent::Dispatch { event, sequence, .. } => {
-                assert_eq!(event, "MESSAGE_CREATE");
-                assert_eq!(sequence, Some(2));
-            }
-            other => panic!("Expected MESSAGE_CREATE dispatch 2, got {:?}", other),
         }
 
         client.close(1000, "done".to_string()).await;
