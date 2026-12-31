@@ -376,7 +376,9 @@ class DiscordWebSocket:
         # ws related stuff
         self.session_id: Optional[str] = None
         self.sequence: Optional[int] = None
-        self._decompressor: utils._DecompressionContext = utils._ActiveDecompressionContext()
+        self._decompressor: Optional[utils._DecompressionContext] = (
+            None if self._rust_ws is not None else utils._ActiveDecompressionContext()
+        )
         self._close_code: Optional[int] = None
         self._rate_limiter: GatewayRatelimiter = GatewayRatelimiter()
 

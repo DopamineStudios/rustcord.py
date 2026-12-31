@@ -1,4 +1,5 @@
 use flate2::{Decompress, FlushDecompress, Status};
+use zstd::stream::raw::Operation;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -173,6 +174,11 @@ impl GatewaySharedState {
     }
 }
 
+trait StreamDecompressor: Send {
+    fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError>;
+    fn reset(&mut self) -> Result<(), GatewayError>;
+}
+
 struct ZlibStreamDecompressor {
     decompressor: Decompress,
     buffer: Vec<u8>,
@@ -185,7 +191,9 @@ impl ZlibStreamDecompressor {
             buffer: Vec::new(),
         }
     }
+}
 
+impl StreamDecompressor for ZlibStreamDecompressor {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
         self.buffer.extend_from_slice(data);
         if self.buffer.len() < 4 || self.buffer[self.buffer.len() - 4..] != ZLIB_SUFFIX {
@@ -225,21 +233,61 @@ impl ZlibStreamDecompressor {
             .map(Some)
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
+
+    fn reset(&mut self) -> Result<(), GatewayError> {
+        self.decompressor = Decompress::new(true);
+        self.buffer.clear();
+        Ok(())
+    }
 }
 
-struct ZstdStreamDecompressor;
+struct ZstdStreamDecompressor {
+    decoder: zstd::stream::raw::Decoder<'static>,
+    output_buffer: Vec<u8>,
+}
 
 impl ZstdStreamDecompressor {
     fn new() -> Self {
-        Self
+        Self {
+            decoder: zstd::stream::raw::Decoder::new().unwrap(),
+            output_buffer: Vec::with_capacity(8192),
+        }
     }
+}
 
+impl StreamDecompressor for ZstdStreamDecompressor {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
-        let decoded = zstd::stream::decode_all(data)
-            .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
+        let mut in_buf = zstd::stream::raw::InBuffer::around(data);
+        self.output_buffer.clear();
+
+        loop {
+            let mut out_buf = zstd::stream::raw::OutBuffer::around(&mut self.output_buffer);
+            let _remaining = self.decoder
+                .run(&mut in_buf, &mut out_buf)
+                .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
+
+            if in_buf.pos() == data.len() {
+                break;
+            }
+            if out_buf.pos() == out_buf.capacity() {
+                self.output_buffer.reserve(self.output_buffer.capacity().max(4096));
+            } else {
+                break;
+            }
+        }
+
+        let decoded = self.output_buffer.clone();
         String::from_utf8(decoded)
             .map(Some)
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
+    }
+
+    fn reset(&mut self) -> Result<(), GatewayError> {
+        self.decoder
+            .reinit()
+            .map_err(|e| GatewayError::Transport(format!("zstd reset error: {}", e)))?;
+        self.output_buffer.clear();
+        Ok(())
     }
 }
 
@@ -271,6 +319,15 @@ impl TransportDecompressor {
             }
             TransportDecompressor::ZlibStream(d) => d.decompress(data),
             TransportDecompressor::ZstdStream(d) => d.decompress(data),
+        }
+    }
+
+    #[allow(dead_code)]
+    fn reset(&mut self) -> Result<(), GatewayError> {
+        match self {
+            TransportDecompressor::None => Ok(()),
+            TransportDecompressor::ZlibStream(d) => d.reset(),
+            TransportDecompressor::ZstdStream(d) => d.reset(),
         }
     }
 }
