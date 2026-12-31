@@ -1080,12 +1080,15 @@ class DiscordVoiceWebSocket:
 
     def __init__(
         self,
-        socket: aiohttp.ClientWebSocketResponse,
+        socket: Any,
         loop: asyncio.AbstractEventLoop,
         *,
         hook: Optional[Callable[..., Coroutine[Any, Any, Any]]] = None,
     ) -> None:
-        self.ws: aiohttp.ClientWebSocketResponse = socket
+        self.ws: Any = socket
+        self._rust_ws: Optional[_rustcord.VoiceGatewayClient] = (
+            socket if isinstance(socket, _rustcord.VoiceGatewayClient) else None
+        )
         self.loop: asyncio.AbstractEventLoop = loop
         self._keep_alive: Optional[VoiceKeepAliveHandler] = None
         self._close_code: Optional[int] = None
@@ -1098,42 +1101,69 @@ class DiscordVoiceWebSocket:
     async def _hook(self, *args: Any) -> None:
         pass
 
+    @property
+    def open(self) -> bool:
+        if self._rust_ws is not None:
+            return self._rust_ws.is_open()
+        return not self.ws.closed
+
     async def send_as_json(self, data: Any) -> None:
         _log.debug("Sending voice websocket frame: %s.", data)
-        await self.ws.send_str(utils._to_json(data))
+        payload = utils._to_json(data)
+        if self._rust_ws is not None:
+            await self._rust_ws.send_text(payload)
+        else:
+            await self.ws.send_str(payload)
 
     async def send_binary(self, opcode: int, data: bytes) -> None:
         _log.debug("Sending voice websocket binary frame: opcode=%s size=%d", opcode, len(data))
-        await self.ws.send_bytes(bytes([opcode]) + data)
+        if self._rust_ws is not None:
+            await self._rust_ws.send_binary(opcode, data)
+        else:
+            await self.ws.send_bytes(bytes([opcode]) + data)
 
     send_heartbeat = send_as_json
 
     async def resume(self) -> None:
         state = self._connection
-        payload = {
-            "op": self.RESUME,
-            "d": {
-                "token": state.token,
-                "server_id": str(state.server_id),
-                "session_id": state.session_id,
-                "seq_ack": self.seq_ack,
-            },
-        }
-        await self.send_as_json(payload)
+        if self._rust_ws is not None:
+            await self._rust_ws.send_resume(
+                state.token, state.server_id, state.session_id, self.seq_ack
+            )
+        else:
+            payload = {
+                "op": self.RESUME,
+                "d": {
+                    "token": state.token,
+                    "server_id": str(state.server_id),
+                    "session_id": state.session_id,
+                    "seq_ack": self.seq_ack,
+                },
+            }
+            await self.send_as_json(payload)
 
     async def identify(self) -> None:
         state = self._connection
-        payload = {
-            "op": self.IDENTIFY,
-            "d": {
-                "server_id": str(state.server_id),
-                "user_id": str(state.user.id),
-                "session_id": state.session_id,
-                "token": state.token,
-                "max_dave_protocol_version": state.max_dave_protocol_version,
-            },
-        }
-        await self.send_as_json(payload)
+        if self._rust_ws is not None:
+            await self._rust_ws.send_identify(
+                state.server_id,
+                state.user.id,
+                state.session_id,
+                state.token,
+                state.max_dave_protocol_version,
+            )
+        else:
+            payload = {
+                "op": self.IDENTIFY,
+                "d": {
+                    "server_id": str(state.server_id),
+                    "user_id": str(state.user.id),
+                    "session_id": state.session_id,
+                    "token": state.token,
+                    "max_dave_protocol_version": state.max_dave_protocol_version,
+                },
+            }
+            await self.send_as_json(payload)
 
     @classmethod
     async def from_connection_state(
@@ -1147,13 +1177,16 @@ class DiscordVoiceWebSocket:
         """Creates a voice websocket for the :class:`VoiceClient`."""
         gateway = f"wss://{state.endpoint}/?v=8"
         client = state.voice_client
-        http = client._state.http
-        socket = await http.ws_connect(gateway, compress=15)
+        try:
+            socket = await _rustcord.VoiceGatewayClient.connect(gateway, max_heartbeat_timeout=60.0)
+        except Exception:
+            http = client._state.http
+            socket = await http.ws_connect(gateway, compress=15)
+
         ws = cls(socket, loop=client.loop, hook=hook)
         ws.gateway = gateway
         ws.seq_ack = seq_ack
         ws._connection = state
-        ws._max_heartbeat_timeout = 60.0
         ws.thread_id = threading.get_ident()
 
         if resume:
@@ -1164,19 +1197,21 @@ class DiscordVoiceWebSocket:
         return ws
 
     async def select_protocol(self, ip: str, port: int, mode: str) -> None:
-        payload = {
-            "op": self.SELECT_PROTOCOL,
-            "d": {
-                "protocol": "udp",
-                "data": {
-                    "address": ip,
-                    "port": port,
-                    "mode": mode,
+        if self._rust_ws is not None:
+            await self._rust_ws.send_select_protocol(ip, port, mode)
+        else:
+            payload = {
+                "op": self.SELECT_PROTOCOL,
+                "d": {
+                    "protocol": "udp",
+                    "data": {
+                        "address": ip,
+                        "port": port,
+                        "mode": mode,
+                    },
                 },
-            },
-        }
-
-        await self.send_as_json(payload)
+            }
+            await self.send_as_json(payload)
 
     async def client_connect(self) -> None:
         payload = {
@@ -1189,32 +1224,36 @@ class DiscordVoiceWebSocket:
         await self.send_as_json(payload)
 
     async def speak(self, state: SpeakingState = SpeakingState.voice) -> None:
-        payload = {
-            "op": self.SPEAKING,
-            "d": {
-                "speaking": int(state),
-                "delay": 0,
-                "ssrc": self._connection.ssrc,
-            },
-        }
-
-        await self.send_as_json(payload)
+        if self._rust_ws is not None:
+            await self._rust_ws.send_speaking(int(state), 0, self._connection.ssrc)
+        else:
+            payload = {
+                "op": self.SPEAKING,
+                "d": {
+                    "speaking": int(state),
+                    "delay": 0,
+                    "ssrc": self._connection.ssrc,
+                },
+            }
+            await self.send_as_json(payload)
 
     async def send_transition_ready(self, transition_id: int):
-        payload = {
-            "op": DiscordVoiceWebSocket.DAVE_TRANSITION_READY,
-            "d": {
-                "transition_id": transition_id,
-            },
-        }
-
-        await self.send_as_json(payload)
+        if self._rust_ws is not None:
+            await self._rust_ws.send_transition_ready(transition_id)
+        else:
+            payload = {
+                "op": DiscordVoiceWebSocket.DAVE_TRANSITION_READY,
+                "d": {
+                    "transition_id": transition_id,
+                },
+            }
+            await self.send_as_json(payload)
 
     async def received_message(self, msg: Dict[str, Any]) -> None:
         _log.debug("Voice websocket frame received: %s", msg)
         op = msg["op"]
-        data = msg["d"]  # According to Discord this key is always given
-        self.seq_ack = msg.get("seq", self.seq_ack)  # this key could not be given
+        data = msg["d"]
+        self.seq_ack = msg.get("seq", self.seq_ack)
 
         if op == self.READY:
             await self.initial_connection(data)
@@ -1234,32 +1273,34 @@ class DiscordVoiceWebSocket:
             self._keep_alive = VoiceKeepAliveHandler(ws=self, interval=min(interval, 5.0))
             self._keep_alive.start()
         elif self._connection.dave_session:
-            state = self._connection
-            if op == self.DAVE_PREPARE_TRANSITION:
-                _log.debug(
-                    "Preparing for DAVE transition id %d for protocol version %d",
-                    data["transition_id"],
-                    data["protocol_version"],
-                )
-                state.dave_pending_transitions[data["transition_id"]] = data["protocol_version"]
-                if data["transition_id"] == 0:
-                    await state._execute_transition(data["transition_id"])
-                else:
-                    if data["protocol_version"] == 0 and state.dave_session:
-                        state.dave_session.set_passthrough_mode(True, 120)
-
-                    await self.send_transition_ready(data["transition_id"])
-            elif op == self.DAVE_EXECUTE_TRANSITION:
-                _log.debug("Executing DAVE transition id %d", data["transition_id"])
-                await state._execute_transition(data["transition_id"])
-            elif op == self.DAVE_PREPARE_EPOCH:
-                _log.debug("Preparing for DAVE epoch %d", data["epoch"])
-                # When the epoch ID is equal to 1, this message indicates that a new MLS group is to be created for the given protocol version.
-                if data["epoch"] == 1:
-                    state.dave_protocol_version = data["protocol_version"]
-                    await state.reinit_dave_session()
+            await self._handle_dave_message(op, data)
 
         await self._hook(self, msg)
+
+    async def _handle_dave_message(self, op: int, data: Dict[str, Any]) -> None:
+        state = self._connection
+        if op == self.DAVE_PREPARE_TRANSITION:
+            _log.debug(
+                "Preparing for DAVE transition id %d for protocol version %d",
+                data["transition_id"],
+                data["protocol_version"],
+            )
+            state.dave_pending_transitions[data["transition_id"]] = data["protocol_version"]
+            if data["transition_id"] == 0:
+                await state._execute_transition(data["transition_id"])
+            else:
+                if data["protocol_version"] == 0 and state.dave_session:
+                    state.dave_session.set_passthrough_mode(True, 120)
+
+                await self.send_transition_ready(data["transition_id"])
+        elif op == self.DAVE_EXECUTE_TRANSITION:
+            _log.debug("Executing DAVE transition id %d", data["transition_id"])
+            await state._execute_transition(data["transition_id"])
+        elif op == self.DAVE_PREPARE_EPOCH:
+            _log.debug("Preparing for DAVE epoch %d", data["epoch"])
+            if data["epoch"] == 1:
+                state.dave_protocol_version = data["protocol_version"]
+                await state.reinit_dave_session()
 
     async def received_binary_message(self, msg: bytes) -> None:
         self.seq_ack = struct.unpack_from(">H", msg, 0)[0]
@@ -1323,7 +1364,6 @@ class DiscordVoiceWebSocket:
         await self.loop.sock_connect(state.socket, (state.endpoint_ip, state.voice_port))
 
         state.ip, state.port = await self.discover_ip()
-        # there *should* always be at least one supported mode (xsalsa20_poly1305)
         modes = [mode for mode in data["modes"] if mode in self._connection.supported_modes]
         _log.debug("received supported encryption modes: %s", ", ".join(modes))
 
@@ -1353,7 +1393,6 @@ class DiscordVoiceWebSocket:
 
         _log.debug("Received ip discovery packet: %s", recv)
 
-        # the ip is ascii starting at the 8th byte and ending at the first null
         ip_start = 8
         ip_end = recv.index(0, ip_start)
         ip = recv[ip_start:ip_end].decode("ascii")
@@ -1366,14 +1405,18 @@ class DiscordVoiceWebSocket:
     @property
     def latency(self) -> float:
         """:class:`float`: Latency between a HEARTBEAT and its HEARTBEAT_ACK in seconds."""
+        if self._rust_ws is not None:
+            return self._rust_ws.latency()
         heartbeat = self._keep_alive
         return float("inf") if heartbeat is None else heartbeat.latency
 
     @property
     def average_latency(self) -> float:
         """:class:`float`: Average of last 20 HEARTBEAT latencies."""
+        if self._rust_ws is not None:
+            return self._rust_ws.average_latency()
         heartbeat = self._keep_alive
-        if heartbeat is None or not heartbeat.recent_ack_latencies:
+        if heartbeat is None or not getattr(heartbeat, "recent_ack_latencies", None):
             return float("inf")
 
         return sum(heartbeat.recent_ack_latencies) / len(heartbeat.recent_ack_latencies)
@@ -1381,14 +1424,12 @@ class DiscordVoiceWebSocket:
     async def load_secret_key(self, data: Dict[str, Any]) -> None:
         _log.debug("received secret key for voice connection")
         self.secret_key = self._connection.secret_key = data["secret_key"]
-
-        # Send a speak command with the "not speaking" state.
-        # This also tells Discord our SSRC value, which Discord requires before
-        # sending any voice data (and is the real reason why we call this here).
         await self.speak(SpeakingState.none)
 
     async def poll_event(self) -> None:
-        # This exception is handled up the chain
+        if self._rust_ws is not None:
+            await self._poll_rust_event()
+            return
         msg = await asyncio.wait_for(self.ws.receive(), timeout=30.0)
         if msg.type is aiohttp.WSMsgType.TEXT:
             await self.received_message(utils._from_json(msg.data))
@@ -1405,9 +1446,65 @@ class DiscordVoiceWebSocket:
             _log.debug("Received voice %s", msg)
             raise ConnectionClosed(self.ws, shard_id=None, code=self._close_code)
 
+    async def _poll_rust_event(self) -> None:
+        assert self._rust_ws is not None
+        ev = await self._rust_ws.recv_event()
+        if ev is None:
+            code = self._close_code or self._rust_ws.close_code() or 1000
+            raise ConnectionClosed(self.ws, shard_id=None, code=code)
+
+        kind = ev[0]
+        self.seq_ack = self._rust_ws.seq_ack()
+
+        if kind == "hello":
+            return
+        elif kind == "heartbeat_ack":
+            return
+        elif kind == "resumed":
+            _log.debug("Voice RESUME succeeded.")
+            return
+        elif kind == "ready":
+            _, ssrc, ip, port, modes, raw_json = ev
+            data = {"ssrc": ssrc, "ip": ip, "port": port, "modes": modes}
+            await self.initial_connection(data)
+            await self._hook(self, utils._from_json(raw_json))
+            return
+        elif kind == "session_description":
+            _, mode, secret_key, dave_version, raw_json = ev
+            data = {"mode": mode, "secret_key": secret_key, "dave_protocol_version": dave_version}
+            self._connection.mode = data["mode"]
+            await self.load_secret_key(data)
+            self._connection.dave_protocol_version = data["dave_protocol_version"]
+            if data["dave_protocol_version"] > 0:
+                await self._connection.reinit_dave_session()
+            await self._hook(self, utils._from_json(raw_json))
+            return
+        elif kind == "json_message":
+            _, op, data_json, raw_json = ev
+            msg = {"op": op, "d": utils._from_json(data_json), "seq": self.seq_ack}
+            await self._handle_dave_message(op, msg["d"])
+            await self._hook(self, utils._from_json(raw_json))
+            return
+        elif kind == "binary_message":
+            _, seq_ack, op, payload = ev
+            self.seq_ack = seq_ack
+            msg_bytes = struct.pack(">H", seq_ack) + bytes([op]) + payload
+            await self.received_binary_message(msg_bytes)
+            return
+        elif kind == "timeout":
+            _log.debug("Timed out receiving voice packet.")
+            raise ConnectionClosed(self.ws, shard_id=None, code=4000)
+        elif kind == "closed":
+            _, code, reason, can_reconnect = ev
+            effective_code = self._close_code or code
+            raise ConnectionClosed(self.ws, shard_id=None, code=effective_code, reason=reason)
+
     async def close(self, code: int = 1000) -> None:
         if self._keep_alive is not None:
             self._keep_alive.stop()
-
+            self._keep_alive = None
         self._close_code = code
-        await self.ws.close(code=code)
+        if self._rust_ws is not None:
+            await self._rust_ws.close(code, "")
+        else:
+            await self.ws.close(code=code)

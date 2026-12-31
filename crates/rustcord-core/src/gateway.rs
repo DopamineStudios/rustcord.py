@@ -174,6 +174,20 @@ impl GatewaySharedState {
     }
 }
 
+struct NoStreamDecompressor;
+
+impl StreamDecompressor for NoStreamDecompressor {
+    fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
+        String::from_utf8(data.to_vec())
+            .map(Some)
+            .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
+    }
+
+    fn reset(&mut self) -> Result<(), GatewayError> {
+        Ok(())
+    }
+}
+
 trait StreamDecompressor: Send {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError>;
     fn reset(&mut self) -> Result<(), GatewayError>;
@@ -235,7 +249,7 @@ impl StreamDecompressor for ZlibStreamDecompressor {
     }
 
     fn reset(&mut self) -> Result<(), GatewayError> {
-        self.decompressor = Decompress::new(true);
+        self.decompressor.reset(true);
         self.buffer.clear();
         Ok(())
     }
@@ -243,41 +257,41 @@ impl StreamDecompressor for ZlibStreamDecompressor {
 
 struct ZstdStreamDecompressor {
     decoder: zstd::stream::raw::Decoder<'static>,
-    output_buffer: Vec<u8>,
 }
 
 impl ZstdStreamDecompressor {
-    fn new() -> Self {
-        Self {
-            decoder: zstd::stream::raw::Decoder::new().unwrap(),
-            output_buffer: Vec::with_capacity(8192),
-        }
+    fn new() -> Result<Self, GatewayError> {
+        let decoder = zstd::stream::raw::Decoder::new()
+            .map_err(|e| GatewayError::Transport(format!("zstd decoder init error: {}", e)))?;
+        Ok(Self { decoder })
     }
 }
 
 impl StreamDecompressor for ZstdStreamDecompressor {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
+        let mut output = Vec::with_capacity(data.len() * 4 + 256);
         let mut in_buf = zstd::stream::raw::InBuffer::around(data);
-        self.output_buffer.clear();
 
         loop {
-            let mut out_buf = zstd::stream::raw::OutBuffer::around(&mut self.output_buffer);
-            let _remaining = self.decoder
-                .run(&mut in_buf, &mut out_buf)
-                .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
+            let mut out_buf = zstd::stream::raw::OutBuffer::around(&mut output);
+            let _status = zstd::stream::raw::Operation::run(
+                &mut self.decoder,
+                &mut in_buf,
+                &mut out_buf,
+            )
+            .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
 
             if in_buf.pos() == data.len() {
                 break;
             }
-            if out_buf.pos() == out_buf.capacity() {
-                self.output_buffer.reserve(self.output_buffer.capacity().max(4096));
+            if output.len() == output.capacity() {
+                output.reserve(output.capacity().max(1024));
             } else {
                 break;
             }
         }
 
-        let decoded = self.output_buffer.clone();
-        String::from_utf8(decoded)
+        String::from_utf8(output)
             .map(Some)
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
@@ -286,13 +300,12 @@ impl StreamDecompressor for ZstdStreamDecompressor {
         self.decoder
             .reinit()
             .map_err(|e| GatewayError::Transport(format!("zstd reset error: {}", e)))?;
-        self.output_buffer.clear();
         Ok(())
     }
 }
 
 enum TransportDecompressor {
-    None,
+    None(NoStreamDecompressor),
     ZlibStream(ZlibStreamDecompressor),
     ZstdStream(ZstdStreamDecompressor),
 }
@@ -300,9 +313,9 @@ enum TransportDecompressor {
 impl TransportDecompressor {
     fn new(compress_param: Option<&str>) -> Result<Self, GatewayError> {
         match compress_param {
-            Some("none") | Some("false") => Ok(TransportDecompressor::None),
+            Some("none") | Some("false") => Ok(TransportDecompressor::None(NoStreamDecompressor)),
             None | Some("zlib-stream") | Some("") => Ok(TransportDecompressor::ZlibStream(ZlibStreamDecompressor::new())),
-            Some("zstd-stream") => Ok(TransportDecompressor::ZstdStream(ZstdStreamDecompressor::new())),
+            Some("zstd-stream") => Ok(TransportDecompressor::ZstdStream(ZstdStreamDecompressor::new()?)),
             Some(other) => Err(GatewayError::Handshake {
                 status: 400,
                 message: format!("Unsupported compression mode: {}", other),
@@ -312,20 +325,15 @@ impl TransportDecompressor {
 
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
         match self {
-            TransportDecompressor::None => {
-                String::from_utf8(data.to_vec())
-                    .map(Some)
-                    .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
-            }
+            TransportDecompressor::None(d) => d.decompress(data),
             TransportDecompressor::ZlibStream(d) => d.decompress(data),
             TransportDecompressor::ZstdStream(d) => d.decompress(data),
         }
     }
 
-    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         match self {
-            TransportDecompressor::None => Ok(()),
+            TransportDecompressor::None(d) => d.reset(),
             TransportDecompressor::ZlibStream(d) => d.reset(),
             TransportDecompressor::ZstdStream(d) => d.reset(),
         }
@@ -1128,6 +1136,98 @@ mod tests {
                 assert_eq!(client.session_id().as_deref(), Some("sess-zstd"));
             }
             other => panic!("Expected READY dispatch, got {:?}", other),
+        }
+
+        client.close(1000, "done".to_string()).await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_zstd_stream_multi_frame_continuity() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+
+            let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 100 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+
+            let _ = ws.next().await.unwrap().unwrap();
+            ws.send(WsMessage::Text(r#"{"op":11}"#.to_string())).await.unwrap();
+
+            loop {
+                let msg = ws.next().await.unwrap().unwrap();
+                let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                if v["op"] == 2 {
+                    let msg1 = serde_json::json!({
+                        "op": 0,
+                        "s": 1,
+                        "t": "MESSAGE_CREATE",
+                        "d": { "content": "first frame" }
+                    }).to_string();
+                    let compressed1 = zstd::stream::encode_all(msg1.as_bytes(), 3).unwrap();
+                    ws.send(WsMessage::Binary(compressed1)).await.unwrap();
+
+                    let msg2 = serde_json::json!({
+                        "op": 0,
+                        "s": 2,
+                        "t": "MESSAGE_CREATE",
+                        "d": { "content": "second frame" }
+                    }).to_string();
+                    let compressed2 = zstd::stream::encode_all(msg2.as_bytes(), 3).unwrap();
+                    ws.send(WsMessage::Binary(compressed2)).await.unwrap();
+                    break;
+                }
+            }
+
+            while let Some(Ok(msg)) = ws.next().await {
+                if let WsMessage::Close(_) = msg {
+                    break;
+                }
+            }
+        });
+
+        let client = GatewayClient::connect_with_compression(
+            &format!("ws://{}/?compress=zstd-stream", addr),
+            5.0,
+            Some("zstd-stream"),
+            120,
+            60.0,
+        )
+        .await
+        .unwrap();
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Hello { .. } => {}
+            other => panic!("Expected Hello, got {:?}", other),
+        }
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::HeartbeatAck { .. } => {}
+            other => panic!("Expected HeartbeatAck, got {:?}", other),
+        }
+
+        client
+            .send_identify("Bot token", "linux", None, None, 250, None, true)
+            .await
+            .unwrap();
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Dispatch { event, sequence, .. } => {
+                assert_eq!(event, "MESSAGE_CREATE");
+                assert_eq!(sequence, Some(1));
+            }
+            other => panic!("Expected MESSAGE_CREATE dispatch 1, got {:?}", other),
+        }
+
+        match client.recv_event().await.unwrap() {
+            GatewayEvent::Dispatch { event, sequence, .. } => {
+                assert_eq!(event, "MESSAGE_CREATE");
+                assert_eq!(sequence, Some(2));
+            }
+            other => panic!("Expected MESSAGE_CREATE dispatch 2, got {:?}", other),
         }
 
         client.close(1000, "done".to_string()).await;

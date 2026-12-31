@@ -1,10 +1,12 @@
 pub mod flags;
 pub mod gateway;
 pub mod http;
+pub mod shard;
 pub mod state;
 
 pub use gateway::{GatewayClient, GatewayError, GatewayEvent, GatewayRateLimiter};
 pub use http::HttpClient;
+pub use shard::{DisconnectAction, IdentifyLimiter, ShardBackoff, ShardCoordinator};
 pub use state::{ChannelData, GuildData, MemberData, MessageData, RoleData, StateStore, UserData};
 
 pub fn core_version() -> &'static str {

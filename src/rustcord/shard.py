@@ -33,6 +33,7 @@ import yarl
 from .state import AutoShardedConnectionState
 from .client import Client
 from .backoff import ExponentialBackoff
+from . import _rustcord
 from .gateway import *
 from .errors import (
     ClientException,
@@ -154,23 +155,39 @@ class Shard:
         if self._client.is_closed():
             return
 
-        if isinstance(e, OSError) and e.errno in (54, 10054):
-            # If we get Connection reset by peer then always try to RESUME the connection.
+        coordinator = getattr(self._client, "_coordinator", None)
+        errno = getattr(e, "errno", None)
+        code = getattr(e, "code", None)
+
+        action = "reconnect"
+        if coordinator is not None:
+            action = coordinator.classify_disconnect(self.id, code, errno)
+        else:
+            if isinstance(e, OSError) and e.errno in (54, 10054):
+                action = "resume"
+            elif isinstance(e, ConnectionClosed):
+                if e.code == 4014:
+                    action = "terminate"
+                elif e.code != 1000:
+                    action = "close"
+
+        if action == "resume":
             exc = ReconnectWebSocket(self.id, resume=True)
             self._queue_put(EventItem(EventType.resume, self, exc))
             return
+        elif action == "terminate":
+            self._queue_put(
+                EventItem(EventType.terminate, self, PrivilegedIntentsRequired(self.id))
+            )
+            return
+        elif action == "close":
+            self._queue_put(EventItem(EventType.close, self, e))
+            return
 
-        if isinstance(e, ConnectionClosed):
-            if e.code == 4014:
-                self._queue_put(
-                    EventItem(EventType.terminate, self, PrivilegedIntentsRequired(self.id))
-                )
-                return
-            if e.code != 1000:
-                self._queue_put(EventItem(EventType.close, self, e))
-                return
-
-        retry = self._backoff.delay()
+        if coordinator is not None:
+            retry = coordinator.get_backoff_delay(self.id)
+        else:
+            retry = self._backoff.delay()
         _log.error("Attempting a reconnect for shard ID %s in %.2fs", self.id, retry, exc_info=e)
         await asyncio.sleep(retry)
         self._queue_put(EventItem(EventType.reconnect, self, e))
@@ -520,10 +537,19 @@ class AutoShardedClient(Client):
 
         if self.shard_count is None:
             self.shard_count: int
-            self.shard_count, gateway_url, _session_start_limit = await self.http.get_bot_gateway()
+            self.shard_count, gateway_url, session_start_limit = await self.http.get_bot_gateway()
             gateway = yarl.URL(gateway_url)
+            max_concurrency = session_start_limit.get("max_concurrency", 1)
         else:
             gateway = DiscordWebSocket.DEFAULT_GATEWAY
+            max_concurrency = 1
+            try:
+                _, _, session_start_limit = await self.http.get_bot_gateway()
+                max_concurrency = session_start_limit.get("max_concurrency", 1)
+            except Exception:
+                pass
+
+        self._coordinator = _rustcord.ShardCoordinator(max_concurrency)
 
         self._connection.shard_count = self.shard_count
 
@@ -533,6 +559,12 @@ class AutoShardedClient(Client):
         for shard_id in shard_ids:
             initial = shard_id == shard_ids[0]
             await self.launch_shard(gateway, shard_id, initial=initial)
+
+    async def before_identify_hook(self, shard_id: Optional[int], *, initial: bool = False) -> None:
+        if hasattr(self, "_coordinator") and self._coordinator is not None:
+            await self._coordinator.acquire_identify(shard_id or 0)
+        elif not initial:
+            await asyncio.sleep(5.0)
 
     async def _async_setup_hook(self) -> None:
         await super()._async_setup_hook()

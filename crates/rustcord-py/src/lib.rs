@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 mod flags;
 mod gateway;
 mod http;
+mod shard;
 mod state;
 
 #[pyfunction]
@@ -23,6 +24,8 @@ fn _rustcord(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<state::PyMessage>()?;
     m.add_class::<http::PyHttpClient>()?;
     m.add_class::<gateway::PyGatewayClient>()?;
+    m.add_class::<shard::PyIdentifyLimiter>()?;
+    m.add_class::<shard::PyShardCoordinator>()?;
     m.add("GatewayHandshakeError", m.py().get_type::<gateway::GatewayHandshakeError>())?;
     Ok(())
 }
