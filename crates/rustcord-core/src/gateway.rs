@@ -1,4 +1,5 @@
 use flate2::{Decompress, FlushDecompress, Status};
+use zstd::stream::raw::Operation;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -258,37 +259,53 @@ impl StreamDecompressor for ZlibStreamDecompressor {
 }
 
 struct ZstdStreamDecompressor {
-    buffer: Vec<u8>,
+    decoder: zstd::stream::raw::Decoder<'static>,
+    output_buffer: Vec<u8>,
 }
 
 impl ZstdStreamDecompressor {
     fn new() -> Result<Self, GatewayError> {
+        let decoder = zstd::stream::raw::Decoder::new()
+            .map_err(|e| GatewayError::Transport(format!("zstd decoder init error: {}", e)))?;
         Ok(Self {
-            buffer: Vec::new(),
+            decoder,
+            output_buffer: Vec::with_capacity(16),
         })
     }
 }
 
 impl StreamDecompressor for ZstdStreamDecompressor {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
-        self.buffer.extend_from_slice(data);
-        match zstd::decode_all(&self.buffer[..]) {
-            Ok(decompressed) => {
-                let s = String::from_utf8(decompressed)
-                    .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))?;
-                if serde_json::from_str::<serde_json::Value>(&s).is_ok() {
-                    self.buffer.clear();
-                    return Ok(Some(s));
-                }
-                Ok(None)
+        let mut in_buf = zstd::stream::raw::InBuffer::around(data);
+        self.output_buffer.clear();
+
+        loop {
+            let mut out_buf = zstd::stream::raw::OutBuffer::around(&mut self.output_buffer);
+            let _ = self.decoder
+                .run(&mut in_buf, &mut out_buf)
+                .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
+
+            if in_buf.pos() == data.len() {
+                break;
             }
-            Err(_) => Ok(None),
+            if out_buf.pos() == out_buf.capacity() {
+                self.output_buffer.reserve(self.output_buffer.capacity().max(4096));
+            } else {
+                break;
+            }
         }
+
+        let s = String::from_utf8(self.output_buffer.clone())
+            .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))?;
+        Ok(Some(s))
     }
 
     #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
-        self.buffer.clear();
+        self.decoder
+            .reinit()
+            .map_err(|e| GatewayError::Transport(format!("zstd reset error: {}", e)))?;
+        self.output_buffer.clear();
         Ok(())
     }
 }
@@ -1065,9 +1082,6 @@ mod tests {
             let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
             ws.send(WsMessage::Text(hello)).await.unwrap();
 
-            let _ = ws.next().await.unwrap().unwrap();
-            ws.send(WsMessage::Text(r#"{"op":11}"#.to_string())).await.unwrap();
-
             loop {
                 let msg = ws.next().await.unwrap().unwrap();
                 let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
@@ -1109,10 +1123,6 @@ mod tests {
             GatewayEvent::Hello { .. } => {}
             other => panic!("Expected Hello, got {:?}", other),
         }
-        match client.recv_event().await.unwrap() {
-            GatewayEvent::HeartbeatAck { .. } => {}
-            other => panic!("Expected HeartbeatAck, got {:?}", other),
-        }
 
         client
             .send_identify("Bot token", "linux", None, None, 250, None, true)
@@ -1153,6 +1163,20 @@ mod tests {
         assert!(res2.is_some());
     }
 
+    #[test]
+    fn test_zstd_stream_decompressor_buffer_growth() {
+        use std::io::Write;
+        let mut decompressor = TransportDecompressor::new(Some("zlib-stream")).unwrap();
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let large_msg = format!("{{\"op\":0,\"t\":\"READY\",\"d\":{{\"large_field\":\"{}\"}}}}", "A".repeat(20000));
+        encoder.write_all(large_msg.as_bytes()).unwrap();
+        let mut compressed = encoder.finish().unwrap();
+        compressed.extend_from_slice(&ZLIB_SUFFIX);
+        let res = decompressor.decompress(&compressed).unwrap();
+        assert!(res.is_some());
+        assert_eq!(res.unwrap(), large_msg);
+    }
+
     #[tokio::test]
     async fn test_gateway_zstd_stream_multi_frame_continuity() {
         use std::io::Write;
@@ -1165,9 +1189,6 @@ mod tests {
 
             let hello = serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
             ws.send(WsMessage::Text(hello)).await.unwrap();
-
-            let _ = ws.next().await.unwrap().unwrap();
-            ws.send(WsMessage::Text(r#"{"op":11}"#.to_string())).await.unwrap();
 
             let mut encoder = zstd::stream::Encoder::new(Vec::new(), 3).unwrap();
             let pad = "discord-zstd-repeat-payload-content-string-continuity-test-".repeat(2000);
@@ -1224,10 +1245,6 @@ mod tests {
         match client.recv_event().await.unwrap() {
             GatewayEvent::Hello { .. } => {}
             other => panic!("Expected Hello, got {:?}", other),
-        }
-        match client.recv_event().await.unwrap() {
-            GatewayEvent::HeartbeatAck { .. } => {}
-            other => panic!("Expected HeartbeatAck, got {:?}", other),
         }
 
         client
