@@ -1128,7 +1128,7 @@ class DiscordVoiceWebSocket:
         state = self._connection
         if self._rust_ws is not None:
             await self._rust_ws.send_resume(
-                state.token, state.server_id, state.session_id, self.seq_ack
+                str(state.server_id), state.session_id, state.token, self.seq_ack
             )
         else:
             payload = {
@@ -1146,8 +1146,8 @@ class DiscordVoiceWebSocket:
         state = self._connection
         if self._rust_ws is not None:
             await self._rust_ws.send_identify(
-                state.server_id,
-                state.user.id,
+                str(state.server_id),
+                str(state.user.id),
                 state.session_id,
                 state.token,
                 state.max_dave_protocol_version,
@@ -1175,13 +1175,14 @@ class DiscordVoiceWebSocket:
         seq_ack: int = -1,
     ) -> Self:
         """Creates a voice websocket for the :class:`VoiceClient`."""
-        gateway = f"wss://{state.endpoint}/?v=8"
+        if state.endpoint.startswith(("ws://", "wss://")):
+            gateway = f"{state.endpoint}/?v=8"
+        else:
+            gateway = f"wss://{state.endpoint}/?v=8"
         client = state.voice_client
-        try:
-            socket = await _rustcord.VoiceGatewayClient.connect(gateway, max_heartbeat_timeout=60.0)
-        except Exception:
-            http = client._state.http
-            socket = await http.ws_connect(gateway, compress=15)
+        socket = await _rustcord.VoiceGatewayClient.connect(
+            gateway, initial_seq_ack=seq_ack, max_heartbeat_timeout=60.0
+        )
 
         ws = cls(socket, loop=client.loop, hook=hook)
         ws.gateway = gateway
@@ -1451,7 +1452,9 @@ class DiscordVoiceWebSocket:
         ev = await self._rust_ws.recv_event()
         if ev is None:
             code = self._close_code or self._rust_ws.close_code() or 1000
-            raise ConnectionClosed(self.ws, shard_id=None, code=code)
+            raise ConnectionClosed(
+                _RustWebSocketCloseShim(code, ""), shard_id=None, code=code, reason=""
+            )
 
         kind = ev[0]
         self.seq_ack = self._rust_ws.seq_ack()
@@ -1482,7 +1485,8 @@ class DiscordVoiceWebSocket:
         elif kind == "json_message":
             _, op, data_json, raw_json = ev
             msg = {"op": op, "d": utils._from_json(data_json), "seq": self.seq_ack}
-            await self._handle_dave_message(op, msg["d"])
+            if self._connection.dave_session:
+                await self._handle_dave_message(op, msg["d"])
             await self._hook(self, utils._from_json(raw_json))
             return
         elif kind == "binary_message":
@@ -1493,11 +1497,16 @@ class DiscordVoiceWebSocket:
             return
         elif kind == "timeout":
             _log.debug("Timed out receiving voice packet.")
-            raise ConnectionClosed(self.ws, shard_id=None, code=4000)
+            raise asyncio.TimeoutError
         elif kind == "closed":
-            _, code, reason, can_reconnect = ev
+            _, code, reason = ev
             effective_code = self._close_code or code
-            raise ConnectionClosed(self.ws, shard_id=None, code=effective_code, reason=reason)
+            raise ConnectionClosed(
+                _RustWebSocketCloseShim(effective_code, reason),
+                shard_id=None,
+                code=effective_code,
+                reason=reason,
+            )
 
     async def close(self, code: int = 1000) -> None:
         if self._keep_alive is not None:

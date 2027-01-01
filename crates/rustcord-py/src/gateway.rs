@@ -5,7 +5,7 @@ use rustcord_core::gateway::{GatewayClient, GatewayError, GatewayEvent};
 
 pyo3::create_exception!(_rustcord, GatewayHandshakeError, PyOSError);
 
-fn map_gateway_err(err: GatewayError) -> PyErr {
+pub(crate) fn map_gateway_err(err: GatewayError) -> PyErr {
     match err {
         GatewayError::Handshake { status, message } => {
             GatewayHandshakeError::new_err(format!("{}:{}", status, message))
