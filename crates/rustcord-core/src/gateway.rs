@@ -183,7 +183,6 @@ impl StreamDecompressor for NoStreamDecompressor {
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
 
-    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         Ok(())
     }
@@ -191,7 +190,6 @@ impl StreamDecompressor for NoStreamDecompressor {
 
 trait StreamDecompressor: Send {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError>;
-    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError>;
 }
 
@@ -260,17 +258,13 @@ impl StreamDecompressor for ZlibStreamDecompressor {
 
 struct ZstdStreamDecompressor {
     decoder: zstd::stream::raw::Decoder<'static>,
-    output_buffer: Vec<u8>,
 }
 
 impl ZstdStreamDecompressor {
     fn new() -> Result<Self, GatewayError> {
         let decoder = zstd::stream::raw::Decoder::new()
             .map_err(|e| GatewayError::Transport(format!("zstd decoder init error: {}", e)))?;
-        Ok(Self {
-            decoder,
-            output_buffer: Vec::with_capacity(16),
-        })
+        Ok(Self { decoder })
     }
 }
 
@@ -313,12 +307,10 @@ impl StreamDecompressor for ZstdStreamDecompressor {
         Ok(Some(s))
     }
 
-    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         self.decoder
             .reinit()
             .map_err(|e| GatewayError::Transport(format!("zstd reset error: {}", e)))?;
-        self.output_buffer.clear();
         Ok(())
     }
 }
@@ -1158,26 +1150,39 @@ mod tests {
     #[tokio::test]
     async fn test_transport_decompressor_reset_clears_state() {
         let mut decompressor = TransportDecompressor::new(Some("zlib-stream")).unwrap();
+        // Missing ZLIB_SUFFIX should return Ok(None)
+        let res_partial = decompressor.decompress(b"partial payload without suffix").unwrap();
+        assert!(res_partial.is_none());
+
         decompressor.reset().unwrap();
-        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+
+        let mut encoder2 = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let expected = "{\"op\":10,\"d\":{\"heartbeat_interval\":42}}";
         use std::io::Write;
-        encoder.write_all(b"{\"op\":10,\"d\":{\"heartbeat_interval\":42}}").unwrap();
-        let mut compressed = encoder.finish().unwrap();
+        encoder2.write_all(expected.as_bytes()).unwrap();
+        let mut compressed = encoder2.finish().unwrap();
         compressed.extend_from_slice(&ZLIB_SUFFIX);
         let res = decompressor.decompress(&compressed).unwrap();
-        assert!(res.is_some());
+        assert_eq!(res.as_deref(), Some(expected));
 
         let mut zstd_decompressor = TransportDecompressor::new(Some("zstd-stream")).unwrap();
-        zstd_decompressor.reset().unwrap();
         let mut zstd_enc = zstd::stream::Encoder::new(Vec::new(), 3).unwrap();
-        zstd_enc.write_all(b"{\"op\":11}").unwrap();
-        let zstd_bytes = zstd_enc.finish().unwrap();
+        zstd_enc.write_all(b"{\"partial\":true}").unwrap();
+        let partial_zstd = zstd_enc.finish().unwrap();
+        let _ = zstd_decompressor.decompress(&partial_zstd);
+
+        zstd_decompressor.reset().unwrap();
+
+        let mut zstd_enc2 = zstd::stream::Encoder::new(Vec::new(), 3).unwrap();
+        let expected_zstd = "{\"op\":11}";
+        zstd_enc2.write_all(expected_zstd.as_bytes()).unwrap();
+        let zstd_bytes = zstd_enc2.finish().unwrap();
         let res2 = zstd_decompressor.decompress(&zstd_bytes).unwrap();
-        assert!(res2.is_some());
+        assert_eq!(res2.as_deref(), Some(expected_zstd));
     }
 
     #[test]
-    fn test_zstd_stream_decompressor_buffer_growth() {
+    fn test_zlib_stream_decompressor_buffer_growth() {
         use std::io::Write;
         let mut decompressor = TransportDecompressor::new(Some("zlib-stream")).unwrap();
         let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
@@ -1277,6 +1282,7 @@ mod tests {
             .await
             .unwrap();
 
+        let expected_pad_len = "discord-zstd-repeat-payload-content-string-continuity-test-".len() * 2000;
         let mut dispatch_count = 0;
         while dispatch_count < 2 {
             let ev = tokio::time::timeout(Duration::from_secs(5), client.recv_event())
@@ -1284,10 +1290,14 @@ mod tests {
                 .expect("Timed out waiting for gateway event")
                 .unwrap();
             match ev {
-                GatewayEvent::Dispatch { event, sequence, .. } => {
+                GatewayEvent::Dispatch { event, sequence, data_json, .. } => {
                     assert_eq!(event, "MESSAGE_CREATE");
                     dispatch_count += 1;
                     assert_eq!(sequence, Some(dispatch_count));
+                    let parsed: Value = serde_json::from_str(&data_json).unwrap();
+                    assert_eq!(parsed["pad"].as_str().unwrap().len(), expected_pad_len);
+                    let expected_content = if dispatch_count == 1 { "first frame" } else { "second frame" };
+                    assert_eq!(parsed["content"].as_str().unwrap(), expected_content);
                 }
                 GatewayEvent::HeartbeatAck { .. } => {}
                 other => panic!("Expected Dispatch or HeartbeatAck, got {:?}", other),
