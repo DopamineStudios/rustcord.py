@@ -1,6 +1,7 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
 use rustcord_core::voice_gateway::{VoiceGatewayClient, VoiceGatewayEvent};
+
 use crate::gateway::map_gateway_err;
 
 #[pyclass(subclass, module = "rustcord._rustcord", name = "VoiceGatewayClient")]
@@ -145,12 +146,12 @@ impl PyVoiceGatewayClient {
     fn recv_event<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let client = self.inner.clone();
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let ev_opt = client.recv_event().await;
+            let ev = client.recv_event().await;
             Python::attach(|py| -> PyResult<Option<Py<PyAny>>> {
-                let Some(ev) = ev_opt else {
+                let Some(event) = ev else {
                     return Ok(None);
                 };
-                let tup = match ev {
+                let tup = match event {
                     VoiceGatewayEvent::Hello { heartbeat_interval_ms, raw_json } => PyTuple::new(
                         py,
                         &[
@@ -175,7 +176,7 @@ impl PyVoiceGatewayClient {
                         &[
                             "session_description".into_pyobject(py)?.into_any(),
                             mode.into_pyobject(py)?.into_any(),
-                            PyBytes::new(py, &secret_key).into_any(),
+                            secret_key.into_pyobject(py)?.into_any(),
                             dave_protocol_version.into_pyobject(py)?.into_any(),
                             raw_json.into_pyobject(py)?.into_any(),
                         ],
@@ -204,15 +205,18 @@ impl PyVoiceGatewayClient {
                             raw_json.into_pyobject(py)?.into_any(),
                         ],
                     )?,
-                    VoiceGatewayEvent::BinaryMessage { seq_ack, op, payload } => PyTuple::new(
-                        py,
-                        &[
-                            "binary_message".into_pyobject(py)?.into_any(),
-                            seq_ack.into_pyobject(py)?.into_any(),
-                            op.into_pyobject(py)?.into_any(),
-                            PyBytes::new(py, &payload).into_any(),
-                        ],
-                    )?,
+                    VoiceGatewayEvent::BinaryMessage { seq_ack, op, payload } => {
+                        let py_bytes = PyBytes::new(py, &payload);
+                        PyTuple::new(
+                            py,
+                            &[
+                                "binary_message".into_pyobject(py)?.into_any(),
+                                seq_ack.into_pyobject(py)?.into_any(),
+                                op.into_pyobject(py)?.into_any(),
+                                py_bytes.into_any(),
+                            ],
+                        )?
+                    }
                     VoiceGatewayEvent::Timeout => PyTuple::new(
                         py,
                         &[

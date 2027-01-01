@@ -1105,7 +1105,7 @@ class DiscordVoiceWebSocket:
     def open(self) -> bool:
         if self._rust_ws is not None:
             return self._rust_ws.is_open()
-        return not self.ws.closed
+        return not getattr(self.ws, "closed", True)
 
     async def send_as_json(self, data: Any) -> None:
         _log.debug("Sending voice websocket frame: %s.", data)
@@ -1193,6 +1193,7 @@ class DiscordVoiceWebSocket:
         ws.seq_ack = seq_ack
         ws._connection = state
         ws.thread_id = threading.get_ident()
+        ws._max_heartbeat_timeout = max_timeout
 
         if resume:
             await ws.resume()

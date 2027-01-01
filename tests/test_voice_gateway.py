@@ -205,7 +205,7 @@ async def test_voice_gateway_resume_lifecycle():
         await state.close_cleanup()
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("close_code", [4000, 4014])
+@pytest.mark.parametrize("close_code", [4000, 4014, 4015, 4021, 4022])
 async def test_voice_gateway_close_codes(close_code):
     import websockets
 
@@ -229,9 +229,47 @@ async def test_voice_gateway_close_codes(close_code):
         with pytest.raises(ConnectionClosed) as exc_info:
             await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # closed event
         assert exc_info.value.code == close_code
+        assert exc_info.value.reason == "error close"
     finally:
         if ws.open:
             await ws.close(1000)
         server.close()
         await server.wait_closed()
         await state.close_cleanup()
+
+@pytest.mark.asyncio
+async def test_voice_gateway_dave_none_and_timeout_and_fallback():
+    import websockets
+
+    state = MockVoiceConnectionState()
+    state.dave_session = None
+
+    async def handler(websocket):
+        await websocket.send(rustcord.utils._to_json({"op": 8, "d": {"heartbeat_interval": 50}}))
+        # Keep connection silent to trigger timeout
+        await asyncio.sleep(0.5)
+
+    server = await websockets.serve(handler, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    state.endpoint = f"ws://127.0.0.1:{port}"
+    state.max_heartbeat_timeout = 0.12
+
+    ws = await DiscordVoiceWebSocket.from_connection_state(state, seq_ack=10)
+    try:
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=2.0)  # hello
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(ws._poll_rust_event(), timeout=0.3)
+    finally:
+        if ws.open:
+            await ws.close(1000)
+        server.close()
+        await server.wait_closed()
+        await state.close_cleanup()
+
+    # Test fallback construction without rust ws
+    class MockAiohttpWs:
+        pass
+    fallback_ws = DiscordVoiceWebSocket(MockAiohttpWs(), loop=asyncio.get_running_loop())
+    assert fallback_ws._rust_ws is None
+    assert not fallback_ws.open
+

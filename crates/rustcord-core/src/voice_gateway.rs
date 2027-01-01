@@ -1,14 +1,20 @@
-use crate::gateway::GatewayError;
-use futures_util::{SinkExt, StreamExt};
-use parking_lot::Mutex;
-use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, UNIX_EPOCH};
-use tokio::net::TcpStream;
-use tokio::sync::mpsc;
-use tokio_tungstenite::{tungstenite::protocol::Message as WsMessage, MaybeTlsStream, WebSocketStream};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use parking_lot::Mutex;
+use serde_json::Value;
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::task::JoinHandle;
+use tokio::time::{sleep, Instant};
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::Error as WsError;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use futures_util::{SinkExt, StreamExt};
+
+use crate::gateway::GatewayError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceGatewayEvent {
@@ -60,6 +66,30 @@ pub struct VoiceSharedState {
     pub latency_secs: Mutex<f64>,
     pub recent_ack_latencies: Mutex<VecDeque<f64>>,
     pub secret_key: Mutex<Option<Vec<u8>>>,
+    pub closed_by_client: AtomicBool,
+}
+
+impl VoiceSharedState {
+    pub fn new(initial_seq_ack: i64) -> Self {
+        Self {
+            open: AtomicBool::new(true),
+            close_code: Mutex::new(None),
+            seq_ack: AtomicI64::new(initial_seq_ack),
+            latency_secs: Mutex::new(f64::INFINITY),
+            recent_ack_latencies: Mutex::new(VecDeque::with_capacity(20)),
+            secret_key: Mutex::new(None),
+            closed_by_client: AtomicBool::new(false),
+        }
+    }
+
+    pub fn can_handle_close(&self, remote_code: Option<u16>) -> bool {
+        if self.closed_by_client.load(Ordering::SeqCst) {
+            return false;
+        }
+        let explicit = *self.close_code.lock();
+        let code = explicit.or(remote_code).unwrap_or(1006);
+        code != 1000 && code != 4014
+    }
 }
 
 enum OutboundVoiceMsg {
@@ -68,20 +98,12 @@ enum OutboundVoiceMsg {
     Close(u16, String),
 }
 
-struct VoiceGatewayDriver {
-    ws_stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
-    shared: Arc<VoiceSharedState>,
-    event_tx: mpsc::UnboundedSender<VoiceGatewayEvent>,
-    outbound_rx: mpsc::UnboundedReceiver<OutboundVoiceMsg>,
-    max_heartbeat_timeout: f64,
-}
-
 #[derive(Clone)]
 pub struct VoiceGatewayClient {
-    shared: Arc<VoiceSharedState>,
-    event_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<VoiceGatewayEvent>>>,
     outbound_tx: mpsc::UnboundedSender<OutboundVoiceMsg>,
-    driver_handle: Arc<tokio::task::JoinHandle<()>>,
+    event_rx: Arc<AsyncMutex<mpsc::UnboundedReceiver<VoiceGatewayEvent>>>,
+    shared: Arc<VoiceSharedState>,
+    driver_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl VoiceGatewayClient {
@@ -90,44 +112,296 @@ impl VoiceGatewayClient {
         initial_seq_ack: i64,
         max_heartbeat_timeout_secs: f64,
     ) -> Result<Self, GatewayError> {
-        let (ws_stream, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| {
-            if let tokio_tungstenite::tungstenite::Error::Http(res) = &e {
-                GatewayError::Handshake {
-                    status: res.status().as_u16(),
-                    message: res.body().as_ref().map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default(),
-                }
-            } else {
-                GatewayError::Transport(e.to_string())
-            }
+        let (ws_stream, _resp) = connect_async(url).await.map_err(|err| match err {
+            WsError::Http(resp) => GatewayError::Handshake {
+                status: resp.status().as_u16(),
+                message: resp
+                    .status()
+                    .canonical_reason()
+                    .unwrap_or("HTTP handshake error")
+                    .to_string(),
+            },
+            other => GatewayError::Transport(other.to_string()),
         })?;
 
-        let shared = Arc::new(VoiceSharedState {
-            open: AtomicBool::new(true),
-            close_code: Mutex::new(None),
-            seq_ack: AtomicI64::new(initial_seq_ack),
-            latency_secs: Mutex::new(f64::INFINITY),
-            recent_ack_latencies: Mutex::new(VecDeque::with_capacity(20)),
-            secret_key: Mutex::new(None),
+        let (mut ws_write, mut ws_read) = ws_stream.split();
+        let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<OutboundVoiceMsg>();
+        let (event_tx, event_rx) = mpsc::unbounded_channel::<VoiceGatewayEvent>();
+        let shared = Arc::new(VoiceSharedState::new(initial_seq_ack));
+        let driver_shared = shared.clone();
+
+        let max_timeout = Duration::from_secs_f64(max_heartbeat_timeout_secs.max(0.01));
+
+        let handle = tokio::spawn(async move {
+            let mut heartbeat_interval: Option<Duration> = None;
+            let mut next_heartbeat_at: Option<Instant> = None;
+            let mut last_heartbeat_send: Option<Instant> = None;
+            let mut last_recv = Instant::now();
+
+            loop {
+                let hb_fut = async {
+                    if let Some(at) = next_heartbeat_at {
+                        sleep_until_instant(at).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                };
+
+                tokio::select! {
+                    biased;
+
+                    maybe_out = outbound_rx.recv() => {
+                        match maybe_out {
+                            Some(OutboundVoiceMsg::Text(payload)) => {
+                                if let Err(e) = ws_write.send(WsMessage::Text(payload)).await {
+                                    driver_shared.open.store(false, Ordering::SeqCst);
+                                    let code = driver_shared.close_code.lock().unwrap_or(1006);
+                                    let _ = event_tx.send(VoiceGatewayEvent::Closed {
+                                        code,
+                                        reason: e.to_string(),
+                                    });
+                                    break;
+                                }
+                            }
+                            Some(OutboundVoiceMsg::Binary(payload)) => {
+                                if let Err(e) = ws_write.send(WsMessage::Binary(payload)).await {
+                                    driver_shared.open.store(false, Ordering::SeqCst);
+                                    let code = driver_shared.close_code.lock().unwrap_or(1006);
+                                    let _ = event_tx.send(VoiceGatewayEvent::Closed {
+                                        code,
+                                        reason: e.to_string(),
+                                    });
+                                    break;
+                                }
+                            }
+                            Some(OutboundVoiceMsg::Close(code, reason)) => {
+                                driver_shared.closed_by_client.store(true, Ordering::SeqCst);
+                                *driver_shared.close_code.lock() = Some(code);
+                                let frame = CloseFrame {
+                                    code: CloseCode::from(code),
+                                    reason: reason.clone().into(),
+                                };
+                                let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
+                                let _ = ws_write.close().await;
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let _ = event_tx.send(VoiceGatewayEvent::Closed {
+                                    code,
+                                    reason,
+                                });
+                                break;
+                            }
+                            None => {
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                break;
+                            }
+                        }
+                    }
+
+                    _ = hb_fut, if next_heartbeat_at.is_some() => {
+                        if last_recv.elapsed() > max_timeout {
+                            *driver_shared.close_code.lock() = Some(4000);
+                            let frame = CloseFrame {
+                                code: CloseCode::from(4000),
+                                reason: "Heartbeat timeout".into(),
+                            };
+                            let _ = ws_write.send(WsMessage::Close(Some(frame))).await;
+                            let _ = ws_write.close().await;
+                            driver_shared.open.store(false, Ordering::SeqCst);
+                            let _ = event_tx.send(VoiceGatewayEvent::Timeout);
+                            break;
+                        }
+
+                        let seq_ack = driver_shared.seq_ack.load(Ordering::SeqCst);
+                        let now_ms = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64;
+                        let hb = serde_json::json!({
+                            "op": 3,
+                            "d": {
+                                "t": now_ms,
+                                "seq_ack": seq_ack
+                            }
+                        }).to_string();
+                        last_heartbeat_send = Some(Instant::now());
+                        if let Err(e) = ws_write.send(WsMessage::Text(hb)).await {
+                            driver_shared.open.store(false, Ordering::SeqCst);
+                            let code = driver_shared.close_code.lock().unwrap_or(1006);
+                            let _ = event_tx.send(VoiceGatewayEvent::Closed {
+                                code,
+                                reason: e.to_string(),
+                            });
+                            break;
+                        }
+                        if let Some(iv) = heartbeat_interval {
+                            next_heartbeat_at = Some(Instant::now() + iv);
+                        }
+                    }
+
+                    maybe_msg = ws_read.next() => {
+                        match maybe_msg {
+                            Some(Ok(WsMessage::Text(text))) => {
+                                last_recv = Instant::now();
+                                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                                    if let Some(op) = v.get("op").and_then(|o| o.as_u64()) {
+                                        if let Some(seq) = v.get("seq").and_then(|s| s.as_i64()) {
+                                            driver_shared.seq_ack.store(seq, Ordering::SeqCst);
+                                        }
+                                        match op {
+                                            8 => {
+                                                // HELLO
+                                                if let Some(d) = v.get("d") {
+                                                    let iv_ms = d.get("heartbeat_interval")
+                                                        .and_then(|i| i.as_f64())
+                                                        .unwrap_or(13750.0);
+                                                    let dur = Duration::from_secs_f64((iv_ms / 1000.0).min(5.0).max(0.01));
+                                                    heartbeat_interval = Some(dur);
+                                                    next_heartbeat_at = Some(Instant::now() + dur);
+                                                    let _ = event_tx.send(VoiceGatewayEvent::Hello {
+                                                        heartbeat_interval_ms: iv_ms as u64,
+                                                        raw_json: text,
+                                                    });
+                                                }
+                                            }
+                                            2 => {
+                                                // READY
+                                                if let Some(d) = v.get("d") {
+                                                    let ssrc = d.get("ssrc").and_then(|s| s.as_u64()).unwrap_or(0) as u32;
+                                                    let ip = d.get("ip").and_then(|i| i.as_str()).unwrap_or("").to_string();
+                                                    let port = d.get("port").and_then(|p| p.as_u64()).unwrap_or(0) as u16;
+                                                    let modes = d.get("modes")
+                                                        .and_then(|m| m.as_array())
+                                                        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                                                        .unwrap_or_default();
+                                                    let _ = event_tx.send(VoiceGatewayEvent::Ready {
+                                                        ssrc,
+                                                        ip,
+                                                        port,
+                                                        modes,
+                                                        raw_json: text,
+                                                    });
+                                                }
+                                            }
+                                            4 => {
+                                                // SESSION_DESCRIPTION
+                                                if let Some(d) = v.get("d") {
+                                                    let mode = d.get("mode").and_then(|m| m.as_str()).unwrap_or("").to_string();
+                                                    let secret_key: Vec<u8> = d.get("secret_key")
+                                                        .and_then(|k| k.as_array())
+                                                        .map(|arr| arr.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect())
+                                                        .unwrap_or_default();
+                                                    let dave_version = d.get("dave_protocol_version")
+                                                        .and_then(|v| v.as_u64())
+                                                        .unwrap_or(0) as u16;
+                                                    *driver_shared.secret_key.lock() = Some(secret_key.clone());
+                                                    let _ = event_tx.send(VoiceGatewayEvent::SessionDescription {
+                                                        mode,
+                                                        secret_key,
+                                                        dave_protocol_version: dave_version,
+                                                        raw_json: text,
+                                                    });
+                                                }
+                                            }
+                                            6 => {
+                                                // HEARTBEAT_ACK
+                                                let latency = last_heartbeat_send
+                                                    .map(|t| t.elapsed().as_secs_f64())
+                                                    .unwrap_or(f64::INFINITY);
+                                                *driver_shared.latency_secs.lock() = latency;
+                                                let mut recent = driver_shared.recent_ack_latencies.lock();
+                                                if recent.len() >= 20 {
+                                                    recent.pop_front();
+                                                }
+                                                recent.push_back(latency);
+                                                let _ = event_tx.send(VoiceGatewayEvent::HeartbeatAck {
+                                                    latency,
+                                                    raw_json: text,
+                                                });
+                                            }
+                                            9 => {
+                                                // RESUMED
+                                                let _ = event_tx.send(VoiceGatewayEvent::Resumed { raw_json: text });
+                                            }
+                                            _ => {
+                                                let _ = event_tx.send(VoiceGatewayEvent::JsonMessage {
+                                                    op,
+                                                    data_json: v.get("d").map(|d| d.to_string()).unwrap_or_default(),
+                                                    raw_json: text,
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Some(Ok(WsMessage::Binary(bin))) => {
+                                last_recv = Instant::now();
+                                if bin.len() >= 3 {
+                                    let seq_ack = u16::from_be_bytes([bin[0], bin[1]]);
+                                    let op = bin[2];
+                                    let payload = bin[3..].to_vec();
+                                    driver_shared.seq_ack.store(seq_ack as i64, Ordering::SeqCst);
+                                    let _ = event_tx.send(VoiceGatewayEvent::BinaryMessage {
+                                        seq_ack,
+                                        op,
+                                        payload,
+                                    });
+                                }
+                            }
+                            Some(Ok(WsMessage::Ping(data))) => {
+                                last_recv = Instant::now();
+                                let _ = ws_write.send(WsMessage::Pong(data)).await;
+                            }
+                            Some(Ok(WsMessage::Pong(_))) => {
+                                last_recv = Instant::now();
+                            }
+                            Some(Ok(WsMessage::Close(frame_opt))) => {
+                                let code = frame_opt.as_ref().map(|f| u16::from(f.code)).unwrap_or(1000);
+                                let reason = frame_opt
+                                    .map(|f| f.reason.to_string())
+                                    .unwrap_or_default();
+                                let mut guard = driver_shared.close_code.lock();
+                                if guard.is_none() {
+                                    *guard = Some(code);
+                                }
+                                let final_code = guard.unwrap_or(code);
+                                drop(guard);
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let _ = event_tx.send(VoiceGatewayEvent::Closed {
+                                    code: final_code,
+                                    reason,
+                                });
+                                break;
+                            }
+                            Some(Ok(WsMessage::Frame(_))) => {}
+                            Some(Err(e)) => {
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let code = driver_shared.close_code.lock().unwrap_or(1006);
+                                let _ = event_tx.send(VoiceGatewayEvent::Closed {
+                                    code,
+                                    reason: e.to_string(),
+                                });
+                                break;
+                            }
+                            None => {
+                                driver_shared.open.store(false, Ordering::SeqCst);
+                                let code = driver_shared.close_code.lock().unwrap_or(1000);
+                                let _ = event_tx.send(VoiceGatewayEvent::Closed {
+                                    code,
+                                    reason: "Connection closed".to_string(),
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
         });
 
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
-
-        let driver = VoiceGatewayDriver {
-            ws_stream,
-            shared: shared.clone(),
-            event_tx,
-            outbound_rx,
-            max_heartbeat_timeout: max_heartbeat_timeout_secs,
-        };
-
-        let handle = tokio::spawn(driver.run());
-
         Ok(Self {
-            shared,
-            event_rx: Arc::new(tokio::sync::Mutex::new(event_rx)),
             outbound_tx,
-            driver_handle: Arc::new(handle),
+            event_rx: Arc::new(AsyncMutex::new(event_rx)),
+            shared,
+            driver_handle: Arc::new(Mutex::new(Some(handle))),
         })
     }
 
@@ -144,11 +418,12 @@ impl VoiceGatewayClient {
     }
 
     pub fn average_latency(&self) -> f64 {
-        let lats = self.shared.recent_ack_latencies.lock();
-        if lats.is_empty() {
+        let recent = self.shared.recent_ack_latencies.lock();
+        if recent.is_empty() {
             f64::INFINITY
         } else {
-            lats.iter().sum::<f64>() / lats.len() as f64
+            let sum: f64 = recent.iter().sum();
+            sum / (recent.len() as f64)
         }
     }
 
@@ -159,15 +434,15 @@ impl VoiceGatewayClient {
     pub async fn send_text(&self, payload: String) -> Result<(), GatewayError> {
         self.outbound_tx
             .send(OutboundVoiceMsg::Text(payload))
-            .map_err(|_| GatewayError::Transport("Voice WebSocket closed".to_string()))
+            .map_err(|_| GatewayError::Transport("Voice gateway outbound channel closed".to_string()))
     }
 
     pub async fn send_binary(&self, opcode: u8, data: Vec<u8>) -> Result<(), GatewayError> {
         let mut pkt = vec![opcode];
-        pkt.extend_from_slice(&data);
+        pkt.extend(data);
         self.outbound_tx
             .send(OutboundVoiceMsg::Binary(pkt))
-            .map_err(|_| GatewayError::Transport("Voice WebSocket closed".to_string()))
+            .map_err(|_| GatewayError::Transport("Voice gateway outbound channel closed".to_string()))
     }
 
     pub async fn send_identify(
@@ -178,7 +453,7 @@ impl VoiceGatewayClient {
         token: &str,
         max_dave_protocol_version: u16,
     ) -> Result<(), GatewayError> {
-        let payload = serde_json::json!({
+        let msg = serde_json::json!({
             "op": 0,
             "d": {
                 "server_id": server_id,
@@ -187,9 +462,8 @@ impl VoiceGatewayClient {
                 "token": token,
                 "max_dave_protocol_version": max_dave_protocol_version
             }
-        })
-        .to_string();
-        self.send_text(payload).await
+        }).to_string();
+        self.send_text(msg).await
     }
 
     pub async fn send_resume(
@@ -199,7 +473,7 @@ impl VoiceGatewayClient {
         token: &str,
         seq_ack: i64,
     ) -> Result<(), GatewayError> {
-        let payload = serde_json::json!({
+        let msg = serde_json::json!({
             "op": 7,
             "d": {
                 "server_id": server_id,
@@ -207,9 +481,8 @@ impl VoiceGatewayClient {
                 "token": token,
                 "seq_ack": seq_ack
             }
-        })
-        .to_string();
-        self.send_text(payload).await
+        }).to_string();
+        self.send_text(msg).await
     }
 
     pub async fn send_select_protocol(
@@ -218,7 +491,7 @@ impl VoiceGatewayClient {
         port: u16,
         mode: &str,
     ) -> Result<(), GatewayError> {
-        let payload = serde_json::json!({
+        let msg = serde_json::json!({
             "op": 1,
             "d": {
                 "protocol": "udp",
@@ -228,33 +501,38 @@ impl VoiceGatewayClient {
                     "mode": mode
                 }
             }
-        })
-        .to_string();
-        self.send_text(payload).await
+        }).to_string();
+        self.send_text(msg).await
     }
 
-    pub async fn send_speaking(&self, speaking: u8, delay: u32, ssrc: u32) -> Result<(), GatewayError> {
-        let payload = serde_json::json!({
+    pub async fn send_speaking(
+        &self,
+        speaking: u8,
+        delay: u32,
+        ssrc: u32,
+    ) -> Result<(), GatewayError> {
+        let msg = serde_json::json!({
             "op": 5,
             "d": {
                 "speaking": speaking,
                 "delay": delay,
                 "ssrc": ssrc
             }
-        })
-        .to_string();
-        self.send_text(payload).await
+        }).to_string();
+        self.send_text(msg).await
     }
 
-    pub async fn send_transition_ready(&self, transition_id: u16) -> Result<(), GatewayError> {
-        let payload = serde_json::json!({
+    pub async fn send_transition_ready(
+        &self,
+        transition_id: u16,
+    ) -> Result<(), GatewayError> {
+        let msg = serde_json::json!({
             "op": 23,
             "d": {
                 "transition_id": transition_id
             }
-        })
-        .to_string();
-        self.send_text(payload).await
+        }).to_string();
+        self.send_text(msg).await
     }
 
     pub async fn recv_event(&self) -> Option<VoiceGatewayEvent> {
@@ -263,11 +541,8 @@ impl VoiceGatewayClient {
     }
 
     pub async fn close(&self, code: u16, reason: String) {
+        *self.shared.close_code.lock() = Some(code);
         self.shared.open.store(false, Ordering::SeqCst);
-        let mut cc = self.shared.close_code.lock();
-        if cc.is_none() {
-            *cc = Some(code);
-        }
         let _ = self.outbound_tx.send(OutboundVoiceMsg::Close(code, reason));
     }
 }
@@ -275,237 +550,17 @@ impl VoiceGatewayClient {
 impl Drop for VoiceGatewayClient {
     fn drop(&mut self) {
         if Arc::strong_count(&self.driver_handle) == 1 {
-            self.driver_handle.abort();
+            if let Some(handle) = self.driver_handle.lock().take() {
+                handle.abort();
+            }
         }
     }
 }
 
-impl VoiceGatewayDriver {
-    async fn run(mut self) {
-        let mut heartbeat_interval: Option<Duration> = None;
-        let mut next_heartbeat_at: Option<Instant> = None;
-        let mut last_heartbeat_send: Option<Instant> = None;
-        let mut last_recv = Instant::now();
-
-        loop {
-            let heartbeat_timeout = Duration::from_secs_f64(self.max_heartbeat_timeout);
-            if last_recv.elapsed() > heartbeat_timeout {
-                self.shared.open.store(false, Ordering::SeqCst);
-                {
-                    let mut cc = self.shared.close_code.lock();
-                    if cc.is_none() {
-                        *cc = Some(4000);
-                    }
-                }
-                let _ = self.ws_stream.close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
-                    code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Away,
-                    reason: "Heartbeat timeout".into(),
-                })).await;
-                let _ = self.event_tx.send(VoiceGatewayEvent::Timeout);
-                break;
-            }
-
-            let sleep_dur = match next_heartbeat_at {
-                Some(inst) => inst.saturating_duration_since(Instant::now()),
-                None => Duration::from_secs(3600),
-            };
-
-            tokio::select! {
-                biased;
-
-                Some(outbound) = self.outbound_rx.recv() => {
-                    match outbound {
-                        OutboundVoiceMsg::Text(t) => {
-                            if self.ws_stream.send(WsMessage::Text(t)).await.is_err() {
-                                break;
-                            }
-                        }
-                        OutboundVoiceMsg::Binary(b) => {
-                            if self.ws_stream.send(WsMessage::Binary(b)).await.is_err() {
-                                break;
-                            }
-                        }
-                        OutboundVoiceMsg::Close(code, reason) => {
-                            let cc = tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::from(code);
-                            let _ = self.ws_stream.close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
-                                code: cc,
-                                reason: reason.into(),
-                            })).await;
-                            break;
-                        }
-                    }
-                }
-
-                _ = tokio::time::sleep(sleep_dur), if next_heartbeat_at.is_some() => {
-                    if let Some(iv) = heartbeat_interval {
-                        let seq_ack = self.shared.seq_ack.load(Ordering::SeqCst);
-                        let now_ms = std::time::SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as u64;
-                        let hb_msg = serde_json::json!({
-                            "op": 3,
-                            "d": {
-                                "t": now_ms,
-                                "seq_ack": seq_ack
-                            }
-                        })
-                        .to_string();
-
-                        last_heartbeat_send = Some(Instant::now());
-                        next_heartbeat_at = Some(Instant::now() + iv);
-
-                        if self.ws_stream.send(WsMessage::Text(hb_msg)).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-
-                msg_opt = self.ws_stream.next() => {
-                    match msg_opt {
-                        Some(Ok(msg)) => {
-                            last_recv = Instant::now();
-                            match msg {
-                                WsMessage::Text(text) => {
-                                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                                        if let Some(seq) = v.get("seq").and_then(|s| s.as_i64()) {
-                                            self.shared.seq_ack.store(seq, Ordering::SeqCst);
-                                        }
-                                        let op = v.get("op").and_then(|o| o.as_u64()).unwrap_or(999);
-                                        match op {
-                                            8 => {
-                                                if let Some(d) = v.get("d") {
-                                                    let iv_ms = d.get("heartbeat_interval")
-                                                        .and_then(|iv| iv.as_f64())
-                                                        .unwrap_or(13750.0);
-                                                    let iv = Duration::from_secs_f64((iv_ms / 1000.0).min(5.0).max(0.01));
-                                                    heartbeat_interval = Some(iv);
-                                                    next_heartbeat_at = Some(Instant::now() + iv);
-                                                    let _ = self.event_tx.send(VoiceGatewayEvent::Hello {
-                                                        heartbeat_interval_ms: iv_ms as u64,
-                                                        raw_json: text.clone(),
-                                                    });
-                                                }
-                                            }
-                                            6 => {
-                                                let lat = last_heartbeat_send
-                                                    .map(|t| t.elapsed().as_secs_f64())
-                                                    .unwrap_or(0.01);
-                                                *self.shared.latency_secs.lock() = lat;
-                                                {
-                                                    let mut lats = self.shared.recent_ack_latencies.lock();
-                                                    if lats.len() >= 20 {
-                                                        lats.pop_front();
-                                                    }
-                                                    lats.push_back(lat);
-                                                }
-                                                let _ = self.event_tx.send(VoiceGatewayEvent::HeartbeatAck {
-                                                    latency: lat,
-                                                    raw_json: text.clone(),
-                                                });
-                                            }
-                                            2 => {
-                                                if let Some(d) = v.get("d") {
-                                                    let ssrc = d.get("ssrc").and_then(|s| s.as_u64()).unwrap_or(0) as u32;
-                                                    let ip = d.get("ip").and_then(|s| s.as_str()).unwrap_or("").to_string();
-                                                    let port = d.get("port").and_then(|s| s.as_u64()).unwrap_or(0) as u16;
-                                                    let modes = d.get("modes")
-                                                        .and_then(|m| m.as_array())
-                                                        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-                                                        .unwrap_or_default();
-                                                    let _ = self.event_tx.send(VoiceGatewayEvent::Ready {
-                                                        ssrc,
-                                                        ip,
-                                                        port,
-                                                        modes,
-                                                        raw_json: text.clone(),
-                                                    });
-                                                }
-                                            }
-                                            4 => {
-                                                if let Some(d) = v.get("d") {
-                                                    let mode = d.get("mode").and_then(|s| s.as_str()).unwrap_or("").to_string();
-                                                    let secret_key_arr = d.get("secret_key").and_then(|s| s.as_array());
-                                                    let secret_key: Vec<u8> = secret_key_arr
-                                                        .map(|arr| arr.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect())
-                                                        .unwrap_or_default();
-                                                    let dave_version = d.get("dave_protocol_version")
-                                                        .and_then(|s| s.as_u64())
-                                                        .unwrap_or(0) as u16;
-                                                    *self.shared.secret_key.lock() = Some(secret_key.clone());
-                                                    let _ = self.event_tx.send(VoiceGatewayEvent::SessionDescription {
-                                                        mode,
-                                                        secret_key,
-                                                        dave_protocol_version: dave_version,
-                                                        raw_json: text.clone(),
-                                                    });
-                                                }
-                                            }
-                                            9 => {
-                                                let _ = self.event_tx.send(VoiceGatewayEvent::Resumed {
-                                                    raw_json: text.clone(),
-                                                });
-                                            }
-                                            _ => {
-                                                let data_json = v.get("d").map(|d| d.to_string()).unwrap_or_default();
-                                                let _ = self.event_tx.send(VoiceGatewayEvent::JsonMessage {
-                                                    op,
-                                                    data_json,
-                                                    raw_json: text.clone(),
-                                                });
-                                            }
-                                        }
-                                    }
-                                }
-                                WsMessage::Binary(bin) => {
-                                    if bin.len() >= 3 {
-                                        let seq_ack = u16::from_be_bytes([bin[0], bin[1]]);
-                                        let op = bin[2];
-                                        let payload = bin[3..].to_vec();
-                                        self.shared.seq_ack.store(seq_ack as i64, Ordering::SeqCst);
-                                        let _ = self.event_tx.send(VoiceGatewayEvent::BinaryMessage {
-                                            seq_ack,
-                                            op,
-                                            payload,
-                                        });
-                                    }
-                                }
-                                WsMessage::Ping(data) => {
-                                    let _ = self.ws_stream.send(WsMessage::Pong(data)).await;
-                                }
-                                WsMessage::Close(frame_opt) => {
-                                    let code = frame_opt.as_ref().map(|f| f.code.into()).unwrap_or(1000);
-                                    let reason = frame_opt.as_ref().map(|f| f.reason.to_string()).unwrap_or_default();
-                                    {
-                                        let mut cc = self.shared.close_code.lock();
-                                        if cc.is_none() {
-                                            *cc = Some(code);
-                                        }
-                                    }
-                                    self.shared.open.store(false, Ordering::SeqCst);
-                                    let _ = self.event_tx.send(VoiceGatewayEvent::Closed { code, reason });
-                                    break;
-                                }
-                                _ => {}
-                            }
-                        }
-                        Some(Err(_)) | None => {
-                            let code = 1006;
-                            let reason = "Connection lost".to_string();
-                            {
-                                let mut cc = self.shared.close_code.lock();
-                                if cc.is_none() {
-                                    *cc = Some(code);
-                                }
-                            }
-                            self.shared.open.store(false, Ordering::SeqCst);
-                            let _ = self.event_tx.send(VoiceGatewayEvent::Closed { code, reason });
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+async fn sleep_until_instant(at: Instant) {
+    let now = Instant::now();
+    if at > now {
+        sleep(at - now).await;
     }
 }
 
@@ -524,109 +579,91 @@ mod tests {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = accept_async(stream).await.unwrap();
 
-            let hello = serde_json::json!({
-                "op": 8,
-                "d": { "heartbeat_interval": 50 }
-            })
-            .to_string();
+            let hello = serde_json::json!({ "op": 8, "d": { "heartbeat_interval": 100.0 } }).to_string();
             ws.send(WsMessage::Text(hello)).await.unwrap();
 
             while let Some(Ok(msg)) = ws.next().await {
-                if let WsMessage::Text(text) = msg {
-                    let v: Value = serde_json::from_str(&text).unwrap();
-                    let op = v["op"].as_u64().unwrap();
-                    if op == 0 {
-                        let d = &v["d"];
-                        assert!(d["server_id"].is_string());
-                        assert!(d["user_id"].is_string());
-
-                        let ready = serde_json::json!({
-                            "op": 2,
-                            "d": {
-                                "ssrc": 12345,
-                                "ip": "127.0.0.1",
-                                "port": 50000,
-                                "modes": ["aead_aes256_gcm_rtpsize"]
+                match msg {
+                    WsMessage::Text(text) => {
+                        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                            let op = v.get("op").and_then(|o| o.as_u64()).unwrap_or(99);
+                            if op == 0 {
+                                // Identify
+                                let ready = serde_json::json!({
+                                    "op": 2,
+                                    "d": {
+                                        "ssrc": 12345,
+                                        "ip": "127.0.0.1",
+                                        "port": 50000,
+                                        "modes": ["xsalsa20_poly1305"]
+                                    }
+                                }).to_string();
+                                ws.send(WsMessage::Text(ready)).await.unwrap();
+                            } else if op == 1 {
+                                // Select protocol
+                                let desc = serde_json::json!({
+                                    "op": 4,
+                                    "d": {
+                                        "mode": "xsalsa20_poly1305",
+                                        "secret_key": [1, 2, 3, 4],
+                                        "dave_protocol_version": 1
+                                    }
+                                }).to_string();
+                                ws.send(WsMessage::Text(desc)).await.unwrap();
+                            } else if op == 3 {
+                                // Heartbeat
+                                let ack = serde_json::json!({ "op": 6, "d": {} }).to_string();
+                                ws.send(WsMessage::Text(ack)).await.unwrap();
+                            } else if op == 5 || op == 23 {
+                                // Speaking or transition ready
+                                // Send test binary frame with seq_ack
+                                let mut bin = vec![0, 7]; // seq_ack = 7
+                                bin.push(25); // op
+                                bin.extend_from_slice(b"test-payload");
+                                ws.send(WsMessage::Binary(bin)).await.unwrap();
                             }
-                        })
-                        .to_string();
-                        ws.send(WsMessage::Text(ready)).await.unwrap();
-                    } else if op == 1 {
-                        let desc = serde_json::json!({
-                            "op": 4,
-                            "d": {
-                                "mode": "aead_aes256_gcm_rtpsize",
-                                "secret_key": [1, 2, 3, 4],
-                                "dave_protocol_version": 1
-                            }
-                        })
-                        .to_string();
-                        ws.send(WsMessage::Text(desc)).await.unwrap();
-
-                        let mut bin_pkt = vec![0u8, 7u8, 25u8];
-                        bin_pkt.extend_from_slice(b"test-payload");
-                        ws.send(WsMessage::Binary(bin_pkt)).await.unwrap();
-                    } else if op == 5 {
-                        let ack = serde_json::json!({
-                            "op": 6,
-                            "d": {}
-                        })
-                        .to_string();
-                        ws.send(WsMessage::Text(ack)).await.unwrap();
-                    } else if op == 3 {
-                        let ack = serde_json::json!({
-                            "op": 6,
-                            "d": {}
-                        })
-                        .to_string();
-                        ws.send(WsMessage::Text(ack)).await.unwrap();
-                    } else if op == 23 {
-                        ws.close(None).await.unwrap();
-                        break;
+                        }
                     }
+                    WsMessage::Close(_) => break,
+                    _ => {}
                 }
             }
         });
 
-        let client = VoiceGatewayClient::connect(&format!("ws://{}", addr), -1, 2.0)
-            .await
-            .unwrap();
+        let url = format!("ws://{}", addr);
+        let client = VoiceGatewayClient::connect(&url, -1, 2.0).await.unwrap();
 
         match client.recv_event().await.unwrap() {
             VoiceGatewayEvent::Hello { heartbeat_interval_ms, .. } => {
-                assert_eq!(heartbeat_interval_ms, 50);
+                assert_eq!(heartbeat_interval_ms, 100);
             }
             other => panic!("Expected Hello, got {:?}", other),
         }
 
-        client
-            .send_identify("123", "456", "sess-abc", "tok", 1)
-            .await
-            .unwrap();
+        client.send_identify("1234", "5678", "sess1", "token1", 1).await.unwrap();
 
         match client.recv_event().await.unwrap() {
             VoiceGatewayEvent::Ready { ssrc, ip, port, modes, .. } => {
                 assert_eq!(ssrc, 12345);
                 assert_eq!(ip, "127.0.0.1");
                 assert_eq!(port, 50000);
-                assert_eq!(modes, vec!["aead_aes256_gcm_rtpsize"]);
+                assert_eq!(modes, vec!["xsalsa20_poly1305".to_string()]);
             }
             other => panic!("Expected Ready, got {:?}", other),
         }
 
-        client
-            .send_select_protocol("127.0.0.1", 50000, "aead_aes256_gcm_rtpsize")
-            .await
-            .unwrap();
+        client.send_select_protocol("127.0.0.1", 50000, "xsalsa20_poly1305").await.unwrap();
 
         match client.recv_event().await.unwrap() {
             VoiceGatewayEvent::SessionDescription { mode, secret_key, dave_protocol_version, .. } => {
-                assert_eq!(mode, "aead_aes256_gcm_rtpsize");
+                assert_eq!(mode, "xsalsa20_poly1305");
                 assert_eq!(secret_key, vec![1, 2, 3, 4]);
                 assert_eq!(dave_protocol_version, 1);
             }
             other => panic!("Expected SessionDescription, got {:?}", other),
         }
+
+        client.send_speaking(1, 0, 12345).await.unwrap();
 
         match client.recv_event().await.unwrap() {
             VoiceGatewayEvent::BinaryMessage { seq_ack, op, payload } => {
@@ -638,24 +675,145 @@ mod tests {
             other => panic!("Expected BinaryMessage, got {:?}", other),
         }
 
-        client.send_speaking(1, 0, 12345).await.unwrap();
+        client.close(1000, "done".to_string()).await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_voice_gateway_resume_and_resumed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+
+            let hello = serde_json::json!({ "op": 8, "d": { "heartbeat_interval": 1000.0 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+
+            while let Some(Ok(msg)) = ws.next().await {
+                if let WsMessage::Text(text) = msg {
+                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                        if v.get("op").and_then(|o| o.as_u64()) == Some(7) {
+                            let resumed = serde_json::json!({ "op": 9, "d": {} }).to_string();
+                            ws.send(WsMessage::Text(resumed)).await.unwrap();
+                        }
+                    }
+                }
+            }
+        });
+
+        let url = format!("ws://{}", addr);
+        let client = VoiceGatewayClient::connect(&url, 5, 2.0).await.unwrap();
+        assert_eq!(client.seq_ack(), 5);
+
+        let _ = client.recv_event().await.unwrap(); // Hello
+        client.send_resume("123", "sess", "tok", 5).await.unwrap();
+
         match client.recv_event().await.unwrap() {
-            VoiceGatewayEvent::HeartbeatAck { .. } => {}
-            other => panic!("Expected HeartbeatAck, got {:?}", other),
+            VoiceGatewayEvent::Resumed { .. } => {}
+            other => panic!("Expected Resumed, got {:?}", other),
         }
+
+        client.close(1000, "done".to_string()).await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_voice_gateway_close_codes() {
+        for code in [1000, 4014, 4015, 4021, 4022] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = accept_async(stream).await.unwrap();
+                let frame = CloseFrame {
+                    code: CloseCode::from(code),
+                    reason: "test close".into(),
+                };
+                ws.send(WsMessage::Close(Some(frame))).await.unwrap();
+            });
+
+            let url = format!("ws://{}", addr);
+            let client = VoiceGatewayClient::connect(&url, -1, 2.0).await.unwrap();
+
+            match client.recv_event().await.unwrap() {
+                VoiceGatewayEvent::Closed { code: c, reason } => {
+                    assert_eq!(c, code);
+                    assert_eq!(reason, "test close");
+                }
+                other => panic!("Expected Closed, got {:?}", other),
+            }
+
+            assert_eq!(client.close_code(), Some(code));
+            assert!(!client.is_open());
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn test_voice_gateway_heartbeat_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let hello = serde_json::json!({ "op": 8, "d": { "heartbeat_interval": 10.0 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let url = format!("ws://{}", addr);
+        let client = VoiceGatewayClient::connect(&url, -1, 0.05).await.unwrap();
+
+        let mut got_timeout = false;
+        while let Some(ev) = client.recv_event().await {
+            if let VoiceGatewayEvent::Timeout = ev {
+                got_timeout = true;
+                break;
+            }
+        }
+        assert!(got_timeout);
+        assert!(!client.is_open());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_voice_gateway_latency_ring_buffer() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let hello = serde_json::json!({ "op": 8, "d": { "heartbeat_interval": 10.0 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+
+            while let Some(Ok(msg)) = ws.next().await {
+                if let WsMessage::Text(text) = msg {
+                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                        if v.get("op").and_then(|o| o.as_u64()) == Some(3) {
+                            let ack = serde_json::json!({ "op": 6, "d": {} }).to_string();
+                            ws.send(WsMessage::Text(ack)).await.unwrap();
+                        }
+                    }
+                }
+            }
+        });
+
+        let url = format!("ws://{}", addr);
+        let client = VoiceGatewayClient::connect(&url, -1, 2.0).await.unwrap();
+
+        let _ = client.recv_event().await.unwrap(); // Hello
+        // Wait for a few heartbeats & ACKs
+        sleep(Duration::from_millis(150)).await;
 
         assert!(client.latency().is_finite());
         assert!(client.average_latency().is_finite());
 
-        client.send_transition_ready(10).await.unwrap();
-
-        match client.recv_event().await.unwrap() {
-            VoiceGatewayEvent::Closed { code, .. } => {
-                assert_eq!(code, 1000);
-            }
-            other => panic!("Expected Closed, got {:?}", other),
-        }
-
+        client.close(1000, "done".to_string()).await;
         server.await.unwrap();
     }
 }
