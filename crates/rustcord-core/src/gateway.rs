@@ -277,25 +277,38 @@ impl ZstdStreamDecompressor {
 impl StreamDecompressor for ZstdStreamDecompressor {
     fn decompress(&mut self, data: &[u8]) -> Result<Option<String>, GatewayError> {
         let mut in_buf = zstd::stream::raw::InBuffer::around(data);
-        self.output_buffer.clear();
+        let mut output: Vec<u8> = Vec::with_capacity(data.len().saturating_mul(4).max(256));
 
         loop {
-            let mut out_buf = zstd::stream::raw::OutBuffer::around(&mut self.output_buffer);
-            let _ = self.decoder
+            if output.capacity() - output.len() < 4096 {
+                output.reserve(4096);
+            }
+
+            let cap = output.capacity();
+            let len = output.len();
+            let mut scratch = vec![0u8; cap - len];
+            let mut out_buf = zstd::stream::raw::OutBuffer::around(&mut scratch[..]);
+
+            let hint = self
+                .decoder
                 .run(&mut in_buf, &mut out_buf)
                 .map_err(|e| GatewayError::Transport(format!("zstd decompression error: {}", e)))?;
 
-            if in_buf.pos() == data.len() {
-                break;
-            }
-            if out_buf.pos() == out_buf.capacity() {
-                self.output_buffer.reserve(self.output_buffer.capacity().max(4096));
-            } else {
+            let produced = out_buf.pos();
+            let filled_output = produced == scratch.len();
+            output.extend_from_slice(&scratch[..produced]);
+
+            let input_done = in_buf.pos() == data.len();
+            if input_done && (!filled_output || hint == 0) {
                 break;
             }
         }
 
-        let s = String::from_utf8(self.output_buffer.clone())
+        if output.is_empty() {
+            return Ok(None);
+        }
+
+        let s = String::from_utf8(output)
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))?;
         Ok(Some(s))
     }
@@ -1208,6 +1221,7 @@ mod tests {
                                 encoder.write_all(msg1.as_bytes()).unwrap();
                                 encoder.flush().unwrap();
                                 let chunk1 = encoder.get_mut()[pos1..].to_vec();
+                                assert!(!chunk1.is_empty());
                                 ws.send(WsMessage::Binary(chunk1)).await.unwrap();
 
                                 let msg2 = serde_json::json!({
@@ -1220,6 +1234,7 @@ mod tests {
                                 encoder.write_all(msg2.as_bytes()).unwrap();
                                 encoder.flush().unwrap();
                                 let chunk2 = encoder.get_mut()[pos2..].to_vec();
+                                assert!(!chunk2.is_empty());
                                 ws.send(WsMessage::Binary(chunk2)).await.unwrap();
                             }
                         }
@@ -1254,7 +1269,11 @@ mod tests {
 
         let mut dispatch_count = 0;
         while dispatch_count < 2 {
-            match client.recv_event().await.unwrap() {
+            let ev = tokio::time::timeout(Duration::from_secs(5), client.recv_event())
+                .await
+                .expect("Timed out waiting for gateway event")
+                .unwrap();
+            match ev {
                 GatewayEvent::Dispatch { event, sequence, .. } => {
                     assert_eq!(event, "MESSAGE_CREATE");
                     dispatch_count += 1;
