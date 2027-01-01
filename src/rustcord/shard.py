@@ -156,8 +156,8 @@ class Shard:
             return
 
         coordinator = getattr(self._client, "_coordinator", None)
-        errno = getattr(e, "errno", None)
-        code = getattr(e, "code", None)
+        errno = e.errno if isinstance(e, OSError) else None
+        code = e.code if isinstance(e, ConnectionClosed) else None
 
         action = "reconnect"
         if coordinator is not None:
@@ -418,6 +418,7 @@ class AutoShardedClient(Client):
         # instead of a single websocket, we have multiple
         # the key is the shard_id
         self.__shards = {}
+        self._coordinator = _rustcord.ShardCoordinator(1)
         self._connection._get_websocket = self._get_websocket
         self._connection._get_client = lambda: self
         self.__queue: asyncio.PriorityQueue = MISSING
@@ -542,23 +543,32 @@ class AutoShardedClient(Client):
             max_concurrency = session_start_limit.get("max_concurrency", 1)
         else:
             gateway = DiscordWebSocket.DEFAULT_GATEWAY
-            max_concurrency = 1
-            try:
-                _, _, session_start_limit = await self.http.get_bot_gateway()
-                max_concurrency = session_start_limit.get("max_concurrency", 1)
-            except Exception:
-                pass
+            max_concurrency = self._coordinator.max_concurrency()
 
-        self._coordinator = _rustcord.ShardCoordinator(max_concurrency)
+        self._coordinator.set_max_concurrency(max_concurrency)
 
         self._connection.shard_count = self.shard_count
 
         shard_ids = self.shard_ids or range(self.shard_count)
         self._connection.shard_ids = shard_ids
 
-        for shard_id in shard_ids:
-            initial = shard_id == shard_ids[0]
-            await self.launch_shard(gateway, shard_id, initial=initial)
+        max_conc = self._coordinator.max_concurrency()
+        if max_conc > 1:
+            buckets: Dict[int, List[int]] = {}
+            for shard_id in shard_ids:
+                b = self._coordinator.bucket_for(shard_id)
+                buckets.setdefault(b, []).append(shard_id)
+
+            async def launch_bucket(ids: List[int]) -> None:
+                for shard_id in ids:
+                    initial = shard_id == shard_ids[0]
+                    await self.launch_shard(gateway, shard_id, initial=initial)
+
+            await asyncio.gather(*(launch_bucket(ids) for ids in buckets.values()))
+        else:
+            for shard_id in shard_ids:
+                initial = shard_id == shard_ids[0]
+                await self.launch_shard(gateway, shard_id, initial=initial)
 
     async def before_identify_hook(self, shard_id: Optional[int], *, initial: bool = False) -> None:
         if hasattr(self, "_coordinator") and self._coordinator is not None:

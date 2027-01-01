@@ -7,7 +7,7 @@ pub mod voice_gateway;
 
 pub use gateway::{GatewayClient, GatewayError, GatewayEvent, GatewayRateLimiter};
 pub use http::HttpClient;
-pub use shard::{DisconnectAction, IdentifyLimiter, ShardBackoff, ShardCoordinator};
+pub use shard::{DisconnectAction, IdentifyLimiter, ShardBackoff, ShardCoordinator, ShardStatus};
 pub use state::{ChannelData, GuildData, MemberData, MessageData, RoleData, StateStore, UserData};
 pub use voice_gateway::{VoiceGatewayClient, VoiceGatewayEvent};
 
