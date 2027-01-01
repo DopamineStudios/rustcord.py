@@ -157,23 +157,17 @@ impl VoiceGatewayClient {
     }
 
     pub async fn send_text(&self, payload: String) -> Result<(), GatewayError> {
-        if !self.is_open() {
-            return Err(GatewayError::Transport("Voice WebSocket closed".to_string()));
-        }
         self.outbound_tx
             .send(OutboundVoiceMsg::Text(payload))
-            .map_err(|_| GatewayError::Transport("Failed to send voice outbound text".to_string()))
+            .map_err(|_| GatewayError::Transport("Voice WebSocket closed".to_string()))
     }
 
     pub async fn send_binary(&self, opcode: u8, data: Vec<u8>) -> Result<(), GatewayError> {
-        if !self.is_open() {
-            return Err(GatewayError::Transport("Voice WebSocket closed".to_string()));
-        }
         let mut pkt = vec![opcode];
         pkt.extend_from_slice(&data);
         self.outbound_tx
             .send(OutboundVoiceMsg::Binary(pkt))
-            .map_err(|_| GatewayError::Transport("Failed to send voice outbound binary".to_string()))
+            .map_err(|_| GatewayError::Transport("Voice WebSocket closed".to_string()))
     }
 
     pub async fn send_identify(

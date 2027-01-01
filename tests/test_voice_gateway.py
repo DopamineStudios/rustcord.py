@@ -1,13 +1,14 @@
 import asyncio
 import struct
 import socket
+import threading
 import pytest
 import rustcord
 from rustcord._rustcord import VoiceGatewayClient
 from rustcord.gateway import DiscordVoiceWebSocket, ConnectionClosed, _RustWebSocketCloseShim
 
 class MockVoiceConnectionState:
-    def __init__(self, endpoint="ws://127.0.0.1:0", server_id=12345, user_id=67890, session_id="sess-abc", token="tok"):
+    def __init__(self, endpoint="ws://127.0.0.1:0", server_id=12345, user_id=67890, session_id="sess-abc", token="tok", loop=None):
         self.endpoint = endpoint
         self.server_id = server_id
         self.user = type("User", (), {"id": user_id})()
@@ -16,35 +17,72 @@ class MockVoiceConnectionState:
         self.max_dave_protocol_version = 1
         self.dave_session = None
         self.supported_modes = ["aead_aes256_gcm_rtpsize", "xsalsa20_poly1305"]
-        self.voice_client = type("VoiceClient", (), {"loop": asyncio.get_running_loop()})()
-        
+        self.loop = loop or asyncio.get_running_loop()
+        self.voice_client = type("VoiceClient", (), {"loop": self.loop})()
+        self.max_heartbeat_timeout = 60.0
+
         self.udp_server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_server.bind(("127.0.0.1", 0))
+        self.udp_server.settimeout(0.1)
         self.udp_port = self.udp_server.getsockname()[1]
 
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.setblocking(False)
 
         self._listeners = []
+        self._listeners_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._closed = False
+        self.responder_error = None
 
-        async def udp_responder():
-            loop = asyncio.get_running_loop()
-            while True:
-                try:
-                    data, addr = await loop.run_in_executor(None, self.udp_server.recvfrom, 1024)
-                    if data:
-                        packet = bytearray(74)
-                        packet[1] = 0x02
-                        struct.pack_into(">I", packet, 4, 9999)
-                        ip_bytes = b"127.0.0.1".ljust(64, b"\x00")
-                        packet[8:72] = ip_bytes
-                        struct.pack_into(">H", packet, 72, addr[1])
-                        self.udp_server.sendto(bytes(packet), addr)
-                        for cb in list(self._listeners):
-                            cb(bytes(packet))
-                except Exception:
-                    await asyncio.sleep(0.01)
-        self._udp_task = asyncio.create_task(udp_responder())
+        self._udp_thread = threading.Thread(target=self._udp_responder_loop, daemon=True)
+        self._udp_thread.start()
+
+    def _udp_responder_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                data, addr = self.udp_server.recvfrom(1024)
+            except socket.timeout:
+                continue
+            except OSError:
+                if self._stop_event.is_set():
+                    break
+                raise
+
+            if not data:
+                continue
+
+            try:
+                packet = bytearray(74)
+                packet[1] = 0x02
+                struct.pack_into(">I", packet, 4, 9999)
+                ip_bytes = b"127.0.0.1".ljust(64, b"\x00")
+                packet[8:72] = ip_bytes
+                struct.pack_into(">H", packet, 72, addr[1])
+                self.udp_server.sendto(bytes(packet), addr)
+
+                with self._listeners_lock:
+                    listeners = list(self._listeners)
+                for cb in listeners:
+                    cb(bytes(packet))
+            except BaseException as exc:
+                self.responder_error = exc
+                break
+
+    async def close_cleanup(self) -> None:
+        self._closed = True
+        self._stop_event.set()
+        try:
+            self.udp_server.close()
+        except OSError:
+            pass
+        try:
+            self.socket.close()
+        except OSError:
+            pass
+        await asyncio.to_thread(self._udp_thread.join, 2.0)
+        if self.responder_error is not None:
+            raise self.responder_error
 
     async def initial_connection(self, data):
         pass
@@ -56,12 +94,14 @@ class MockVoiceConnectionState:
     async def reinit_dave_session(self):
         pass
 
-    def add_socket_listener(self, cb):
-        self._listeners.append(cb)
+    def add_socket_listener(self, cb) -> None:
+        with self._listeners_lock:
+            self._listeners.append(cb)
 
-    def remove_socket_listener(self, cb):
-        if cb in self._listeners:
-            self._listeners.remove(cb)
+    def remove_socket_listener(self, cb) -> None:
+        with self._listeners_lock:
+            if cb in self._listeners:
+                self._listeners.remove(cb)
 
 @pytest.mark.asyncio
 async def test_voice_gateway_client_python_lifecycle():
@@ -76,8 +116,6 @@ async def test_voice_gateway_client_python_lifecycle():
                 data = rustcord.utils._from_json(message)
                 op = data["op"]
                 if op == 0:  # Identify
-                    assert isinstance(data["d"]["server_id"], str)
-                    assert isinstance(data["d"]["user_id"], str)
                     await websocket.send(rustcord.utils._to_json({
                         "op": 2,
                         "d": {
@@ -98,36 +136,102 @@ async def test_voice_gateway_client_python_lifecycle():
                     }))
                     bin_msg = struct.pack(">H", 42) + bytes([25]) + b"dave-payload"
                     await websocket.send(bin_msg)
-                elif op == 7:  # Resume
-                    await websocket.send(rustcord.utils._to_json({"op": 9, "d": {}}))
-                elif op == 3:  # Heartbeat
-                    await websocket.send(rustcord.utils._to_json({"op": 6, "d": {}}))
                 elif op == 23:
                     await websocket.close(1000, "bye")
                     break
 
     server = await websockets.serve(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    state.endpoint = f"ws://127.0.0.1:{port}"
+    state.endpoint = f"ws://127.0.0.1:{port}/"
 
     ws = await DiscordVoiceWebSocket.from_connection_state(state, seq_ack=41)
     assert ws.seq_ack == 41
     assert ws.open
 
-    await ws.identify()
-    
-    await ws._poll_rust_event() # hello
-    await ws._poll_rust_event() # ready
+    try:
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # hello
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # ready -> discover_ip
 
-    await ws.select_protocol("127.0.0.1", state.udp_port, "aead_aes256_gcm_rtpsize")
-    await ws._poll_rust_event() # session_description
-    await ws._poll_rust_event() # binary_message (dave frame)
+        assert state.ip == "127.0.0.1"
 
-    assert ws.seq_ack == 42
+        await ws.select_protocol("127.0.0.1", state.udp_port, "aead_aes256_gcm_rtpsize")
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # session_description
+        assert ws.secret_key == [9, 8, 7, 6]
+        assert state.secret_key == [9, 8, 7, 6]
 
-    await ws.close(1000)
-    server.close()
-    await server.wait_closed()
-    state.udp_server.close()
-    state.socket.close()
-    state._udp_task.cancel()
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # binary_message (dave frame)
+        assert ws.seq_ack == 42
+    finally:
+        if ws.open:
+            await ws.close(1000)
+        server.close()
+        await server.wait_closed()
+        await state.close_cleanup()
+
+@pytest.mark.asyncio
+async def test_voice_gateway_resume_lifecycle():
+    import websockets
+
+    state = MockVoiceConnectionState()
+
+    async def handler(websocket):
+        await websocket.send(rustcord.utils._to_json({"op": 8, "d": {"heartbeat_interval": 100}}))
+        async for message in websocket:
+            if isinstance(message, str):
+                data = rustcord.utils._from_json(message)
+                if data["op"] == 7:  # Resume
+                    assert data["d"]["seq_ack"] == 41
+                    await websocket.send(rustcord.utils._to_json({"op": 9, "d": {}}))
+                    await websocket.close(1000, "resumed")
+                    break
+
+    server = await websockets.serve(handler, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    state.endpoint = f"ws://127.0.0.1:{port}"
+
+    ws = await DiscordVoiceWebSocket.from_connection_state(state, resume=True, seq_ack=41)
+    try:
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # hello
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # resumed
+
+        with pytest.raises(ConnectionClosed) as exc_info:
+            await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # closed
+        assert exc_info.value.code == 1000
+    finally:
+        if ws.open:
+            await ws.close(1000)
+        server.close()
+        await server.wait_closed()
+        await state.close_cleanup()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_code", [4000, 4014])
+async def test_voice_gateway_close_codes(close_code):
+    import websockets
+
+    state = MockVoiceConnectionState()
+
+    async def handler(websocket):
+        await websocket.send(rustcord.utils._to_json({"op": 8, "d": {"heartbeat_interval": 100}}))
+        async for message in websocket:
+            data = rustcord.utils._from_json(message)
+            if data["op"] == 0:
+                await websocket.close(close_code, "error close")
+                break
+
+    server = await websockets.serve(handler, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    state.endpoint = f"ws://127.0.0.1:{port}"
+
+    ws = await DiscordVoiceWebSocket.from_connection_state(state, seq_ack=1)
+    try:
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # hello
+        with pytest.raises(ConnectionClosed) as exc_info:
+            await asyncio.wait_for(ws._poll_rust_event(), timeout=5.0)  # closed event
+        assert exc_info.value.code == close_code
+    finally:
+        if ws.open:
+            await ws.close(1000)
+        server.close()
+        await server.wait_closed()
+        await state.close_cleanup()

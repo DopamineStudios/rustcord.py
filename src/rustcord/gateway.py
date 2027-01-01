@@ -1175,13 +1175,17 @@ class DiscordVoiceWebSocket:
         seq_ack: int = -1,
     ) -> Self:
         """Creates a voice websocket for the :class:`VoiceClient`."""
-        if state.endpoint.startswith(("ws://", "wss://")):
-            gateway = f"{state.endpoint}/?v=8"
-        else:
-            gateway = f"wss://{state.endpoint}/?v=8"
+        base = (
+            state.endpoint
+            if state.endpoint.startswith(("ws://", "wss://"))
+            else f"wss://{state.endpoint}"
+        )
+        parsed = yarl.URL(base)
+        gateway = str(parsed.with_query({**parsed.query, "v": "8"}))
         client = state.voice_client
+        max_timeout = getattr(state, "max_heartbeat_timeout", 60.0)
         socket = await _rustcord.VoiceGatewayClient.connect(
-            gateway, initial_seq_ack=seq_ack, max_heartbeat_timeout=60.0
+            gateway, initial_seq_ack=seq_ack, max_heartbeat_timeout=max_timeout
         )
 
         ws = cls(socket, loop=client.loop, hook=hook)
@@ -1365,32 +1369,45 @@ class DiscordVoiceWebSocket:
         await self.loop.sock_connect(state.socket, (state.endpoint_ip, state.voice_port))
 
         state.ip, state.port = await self.discover_ip()
-        modes = [mode for mode in data["modes"] if mode in self._connection.supported_modes]
+        modes = [mode for mode in data["modes"] if mode in state.supported_modes]
+        if not modes:
+            raise RuntimeError(f"No compatible voice encryption modes in {data['modes']}")
         _log.debug("received supported encryption modes: %s", ", ".join(modes))
 
         mode = modes[0]
         await self.select_protocol(state.ip, state.port, mode)
         _log.debug("selected the voice protocol for use (%s)", mode)
 
-    async def discover_ip(self) -> Tuple[str, int]:
+    async def discover_ip(self, *, timeout: float = 5.0) -> Tuple[str, int]:
         state = self._connection
         packet = bytearray(74)
         struct.pack_into(">H", packet, 0, 1)  # 1 = Send
         struct.pack_into(">H", packet, 2, 70)  # 70 = Length
         struct.pack_into(">I", packet, 4, state.ssrc)
 
-        _log.debug("Sending ip discovery packet")
-        await self.loop.sock_sendall(state.socket, packet)
-
         fut: asyncio.Future[bytes] = self.loop.create_future()
 
-        def get_ip_packet(data: bytes):
-            if data[1] == 0x02 and len(data) == 74:
-                self.loop.call_soon_threadsafe(fut.set_result, data)
+        def get_ip_packet(data: bytes) -> None:
+            if len(data) == 74 and data[1] == 0x02:
 
-        fut.add_done_callback(lambda f: state.remove_socket_listener(get_ip_packet))
+                def _resolve() -> None:
+                    if not fut.done():
+                        fut.set_result(data)
+
+                if self.loop.is_closed():
+                    return
+                try:
+                    self.loop.call_soon_threadsafe(_resolve)
+                except RuntimeError:
+                    pass
+
         state.add_socket_listener(get_ip_packet)
-        recv = await fut
+        try:
+            _log.debug("Sending ip discovery packet")
+            await self.loop.sock_sendall(state.socket, packet)
+            recv = await asyncio.wait_for(fut, timeout=timeout)
+        finally:
+            state.remove_socket_listener(get_ip_packet)
 
         _log.debug("Received ip discovery packet: %s", recv)
 
@@ -1474,7 +1491,11 @@ class DiscordVoiceWebSocket:
             return
         elif kind == "session_description":
             _, mode, secret_key, dave_version, raw_json = ev
-            data = {"mode": mode, "secret_key": secret_key, "dave_protocol_version": dave_version}
+            data = {
+                "mode": mode,
+                "secret_key": list(secret_key),
+                "dave_protocol_version": dave_version,
+            }
             self._connection.mode = data["mode"]
             await self.load_secret_key(data)
             self._connection.dave_protocol_version = data["dave_protocol_version"]
