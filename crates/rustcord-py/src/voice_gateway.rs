@@ -176,7 +176,7 @@ impl PyVoiceGatewayClient {
                         &[
                             "session_description".into_pyobject(py)?.into_any(),
                             mode.into_pyobject(py)?.into_any(),
-                            secret_key.into_pyobject(py)?.into_any(),
+                            PyBytes::new(py, &secret_key).into_any(),
                             dave_protocol_version.into_pyobject(py)?.into_any(),
                             raw_json.into_pyobject(py)?.into_any(),
                         ],

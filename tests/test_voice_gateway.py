@@ -246,7 +246,9 @@ async def test_voice_gateway_dave_none_and_timeout_and_fallback():
 
     async def handler(websocket):
         await websocket.send(rustcord.utils._to_json({"op": 8, "d": {"heartbeat_interval": 50}}))
-        # Keep connection silent to trigger timeout
+        # Send a binary DAVE frame while dave_session is None; seq_ack must still update.
+        await websocket.send(struct.pack(">H", 55) + bytes([25]) + b"ignored-dave")
+        # Remain silent afterwards so max_heartbeat_timeout triggers TimeoutError.
         await asyncio.sleep(0.5)
 
     server = await websockets.serve(handler, "127.0.0.1", 0)
@@ -257,8 +259,10 @@ async def test_voice_gateway_dave_none_and_timeout_and_fallback():
     ws = await DiscordVoiceWebSocket.from_connection_state(state, seq_ack=10)
     try:
         await asyncio.wait_for(ws._poll_rust_event(), timeout=2.0)  # hello
+        await asyncio.wait_for(ws._poll_rust_event(), timeout=2.0)  # binary_message (guarded)
+        assert ws.seq_ack == 55
         with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(ws._poll_rust_event(), timeout=0.3)
+            await asyncio.wait_for(ws._poll_rust_event(), timeout=0.5)
     finally:
         if ws.open:
             await ws.close(1000)
@@ -268,7 +272,8 @@ async def test_voice_gateway_dave_none_and_timeout_and_fallback():
 
     # Test fallback construction without rust ws
     class MockAiohttpWs:
-        pass
+        closed = True
+
     fallback_ws = DiscordVoiceWebSocket(MockAiohttpWs(), loop=asyncio.get_running_loop())
     assert fallback_ws._rust_ws is None
     assert not fallback_ws.open

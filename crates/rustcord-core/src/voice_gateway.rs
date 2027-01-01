@@ -582,52 +582,70 @@ mod tests {
             let hello = serde_json::json!({ "op": 8, "d": { "heartbeat_interval": 100.0 } }).to_string();
             ws.send(WsMessage::Text(hello)).await.unwrap();
 
+            let mut saw_binary = false;
+            let mut saw_transition_ready = false;
+            let mut saw_heartbeat = false;
+
             while let Some(Ok(msg)) = ws.next().await {
                 match msg {
                     WsMessage::Text(text) => {
-                        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                            let op = v.get("op").and_then(|o| o.as_u64()).unwrap_or(99);
-                            if op == 0 {
-                                // Identify
-                                let ready = serde_json::json!({
-                                    "op": 2,
-                                    "d": {
-                                        "ssrc": 12345,
-                                        "ip": "127.0.0.1",
-                                        "port": 50000,
-                                        "modes": ["xsalsa20_poly1305"]
-                                    }
-                                }).to_string();
-                                ws.send(WsMessage::Text(ready)).await.unwrap();
-                            } else if op == 1 {
-                                // Select protocol
-                                let desc = serde_json::json!({
-                                    "op": 4,
-                                    "d": {
-                                        "mode": "xsalsa20_poly1305",
-                                        "secret_key": [1, 2, 3, 4],
-                                        "dave_protocol_version": 1
-                                    }
-                                }).to_string();
-                                ws.send(WsMessage::Text(desc)).await.unwrap();
-                            } else if op == 3 {
-                                // Heartbeat
-                                let ack = serde_json::json!({ "op": 6, "d": {} }).to_string();
-                                ws.send(WsMessage::Text(ack)).await.unwrap();
-                            } else if op == 5 || op == 23 {
-                                // Speaking or transition ready
-                                // Send test binary frame with seq_ack
-                                let mut bin = vec![0, 7]; // seq_ack = 7
-                                bin.push(25); // op
-                                bin.extend_from_slice(b"test-payload");
-                                ws.send(WsMessage::Binary(bin)).await.unwrap();
-                            }
+                        let v: Value = serde_json::from_str(&text).unwrap();
+                        let op = v.get("op").and_then(|o| o.as_u64()).unwrap_or(99);
+                        if op == 0 {
+                            let d = &v["d"];
+                            assert!(d["server_id"].is_string(), "server_id must be a JSON string");
+                            assert_eq!(d["server_id"].as_str(), Some("1234"));
+                            assert!(d["user_id"].is_string(), "user_id must be a JSON string");
+                            assert_eq!(d["user_id"].as_str(), Some("5678"));
+                            let ready = serde_json::json!({
+                                "op": 2,
+                                "d": {
+                                    "ssrc": 12345,
+                                    "ip": "127.0.0.1",
+                                    "port": 50000,
+                                    "modes": ["xsalsa20_poly1305"]
+                                }
+                            }).to_string();
+                            ws.send(WsMessage::Text(ready)).await.unwrap();
+                        } else if op == 1 {
+                            let desc = serde_json::json!({
+                                "op": 4,
+                                "d": {
+                                    "mode": "xsalsa20_poly1305",
+                                    "secret_key": [1, 2, 3, 4],
+                                    "dave_protocol_version": 1
+                                }
+                            }).to_string();
+                            ws.send(WsMessage::Text(desc)).await.unwrap();
+                        } else if op == 3 {
+                            let d = &v["d"];
+                            assert!(d["t"].as_u64().is_some(), "heartbeat d.t must be integer ms");
+                            assert_eq!(d["seq_ack"].as_i64(), Some(7), "heartbeat must carry updated seq_ack=7");
+                            saw_heartbeat = true;
+                            let ack = serde_json::json!({ "op": 6, "d": {} }).to_string();
+                            ws.send(WsMessage::Text(ack)).await.unwrap();
+                        } else if op == 5 {
+                            let mut bin = vec![0, 7]; // seq_ack = 7
+                            bin.push(25); // op
+                            bin.extend_from_slice(b"test-payload");
+                            ws.send(WsMessage::Binary(bin)).await.unwrap();
+                        } else if op == 23 {
+                            assert_eq!(v["d"]["transition_id"].as_u64(), Some(4));
+                            saw_transition_ready = true;
                         }
+                    }
+                    WsMessage::Binary(bin) => {
+                        assert_eq!(bin, vec![26, 1, 2]);
+                        saw_binary = true;
                     }
                     WsMessage::Close(_) => break,
                     _ => {}
                 }
             }
+
+            assert!(saw_binary, "server never received outgoing binary frame [26, 1, 2]");
+            assert!(saw_transition_ready, "server never received op 23 transition_ready");
+            assert!(saw_heartbeat, "server never received op 3 heartbeat");
         });
 
         let url = format!("ws://{}", addr);
@@ -664,16 +682,34 @@ mod tests {
         }
 
         client.send_speaking(1, 0, 12345).await.unwrap();
+        client.send_binary(26, vec![1, 2]).await.unwrap();
+        client.send_transition_ready(4).await.unwrap();
 
-        match client.recv_event().await.unwrap() {
-            VoiceGatewayEvent::BinaryMessage { seq_ack, op, payload } => {
-                assert_eq!(seq_ack, 7);
-                assert_eq!(op, 25);
-                assert_eq!(payload, b"test-payload");
-                assert_eq!(client.seq_ack(), 7);
+        let mut got_binary = false;
+        let mut got_hb_ack = false;
+        while !(got_binary && got_hb_ack) {
+            let ev = tokio::time::timeout(Duration::from_secs(5), client.recv_event())
+                .await
+                .expect("Timed out waiting for BinaryMessage and HeartbeatAck")
+                .unwrap();
+            match ev {
+                VoiceGatewayEvent::BinaryMessage { seq_ack, op, payload } => {
+                    assert_eq!(seq_ack, 7);
+                    assert_eq!(op, 25);
+                    assert_eq!(payload, b"test-payload");
+                    assert_eq!(client.seq_ack(), 7);
+                    got_binary = true;
+                }
+                VoiceGatewayEvent::HeartbeatAck { latency, .. } => {
+                    assert!(latency.is_finite());
+                    got_hb_ack = true;
+                }
+                other => panic!("Unexpected event: {:?}", other),
             }
-            other => panic!("Expected BinaryMessage, got {:?}", other),
         }
+
+        assert!(client.latency().is_finite());
+        assert!(client.average_latency().is_finite());
 
         client.close(1000, "done".to_string()).await;
         server.await.unwrap();
@@ -695,6 +731,9 @@ mod tests {
                 if let WsMessage::Text(text) = msg {
                     if let Ok(v) = serde_json::from_str::<Value>(&text) {
                         if v.get("op").and_then(|o| o.as_u64()) == Some(7) {
+                            assert!(v["d"]["server_id"].is_string(), "RESUME server_id must be a JSON string");
+                            assert_eq!(v["d"]["server_id"].as_str(), Some("123"));
+                            assert_eq!(v["d"]["seq_ack"].as_i64(), Some(5));
                             let resumed = serde_json::json!({ "op": 9, "d": {} }).to_string();
                             ws.send(WsMessage::Text(resumed)).await.unwrap();
                         }
@@ -792,13 +831,17 @@ mod tests {
             ws.send(WsMessage::Text(hello)).await.unwrap();
 
             while let Some(Ok(msg)) = ws.next().await {
-                if let WsMessage::Text(text) = msg {
-                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                        if v.get("op").and_then(|o| o.as_u64()) == Some(3) {
-                            let ack = serde_json::json!({ "op": 6, "d": {} }).to_string();
-                            ws.send(WsMessage::Text(ack)).await.unwrap();
+                match msg {
+                    WsMessage::Text(text) => {
+                        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                            if v.get("op").and_then(|o| o.as_u64()) == Some(3) {
+                                let ack = serde_json::json!({ "op": 6, "d": {} }).to_string();
+                                ws.send(WsMessage::Text(ack)).await.unwrap();
+                            }
                         }
                     }
+                    WsMessage::Close(_) => break,
+                    _ => {}
                 }
             }
         });
@@ -807,11 +850,63 @@ mod tests {
         let client = VoiceGatewayClient::connect(&url, -1, 2.0).await.unwrap();
 
         let _ = client.recv_event().await.unwrap(); // Hello
-        // Wait for a few heartbeats & ACKs
-        sleep(Duration::from_millis(150)).await;
 
-        assert!(client.latency().is_finite());
-        assert!(client.average_latency().is_finite());
+        let mut ack_count = 0usize;
+        let mut last_ack_latency = f64::INFINITY;
+        while ack_count < 25 {
+            let ev = tokio::time::timeout(Duration::from_secs(5), client.recv_event())
+                .await
+                .expect("Timed out waiting for 25 heartbeat ACKs")
+                .unwrap();
+            if let VoiceGatewayEvent::HeartbeatAck { latency, .. } = ev {
+                assert!(latency.is_finite());
+                last_ack_latency = latency;
+                ack_count += 1;
+            }
+        }
+
+        let recent: Vec<f64> = client.shared.recent_ack_latencies.lock().iter().copied().collect();
+        assert_eq!(recent.len(), 20, "ring buffer must cap at 20 latencies");
+        let expected_avg = recent.iter().sum::<f64>() / 20.0;
+        assert!((client.average_latency() - expected_avg).abs() < 1e-12);
+        assert_eq!(recent.last().copied(), Some(last_ack_latency));
+        assert_eq!(client.latency(), last_ack_latency);
+
+        client.close(1000, "done".to_string()).await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_voice_gateway_top_level_seq_update() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let hello = serde_json::json!({ "op": 8, "d": { "heartbeat_interval": 1000.0 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+            let msg = serde_json::json!({ "op": 11, "seq": 13, "d": { "user_ids": [] } }).to_string();
+            ws.send(WsMessage::Text(msg)).await.unwrap();
+            while let Some(Ok(m)) = ws.next().await {
+                if matches!(m, WsMessage::Close(_)) {
+                    break;
+                }
+            }
+        });
+
+        let url = format!("ws://{}", addr);
+        let client = VoiceGatewayClient::connect(&url, 5, 2.0).await.unwrap();
+        assert_eq!(client.seq_ack(), 5);
+
+        let _ = client.recv_event().await.unwrap(); // Hello
+        match client.recv_event().await.unwrap() {
+            VoiceGatewayEvent::JsonMessage { op, .. } => {
+                assert_eq!(op, 11);
+                assert_eq!(client.seq_ack(), 13);
+            }
+            other => panic!("Expected JsonMessage op 11, got {:?}", other),
+        }
 
         client.close(1000, "done".to_string()).await;
         server.await.unwrap();
