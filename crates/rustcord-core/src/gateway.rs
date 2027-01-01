@@ -183,6 +183,7 @@ impl StreamDecompressor for NoStreamDecompressor {
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         Ok(())
     }
@@ -248,6 +249,7 @@ impl StreamDecompressor for ZlibStreamDecompressor {
             .map_err(|e| GatewayError::Transport(format!("Invalid UTF-8 in gateway payload: {}", e)))
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         self.decompressor.reset(true);
         self.buffer.clear();
@@ -306,6 +308,7 @@ impl StreamDecompressor for ZstdStreamDecompressor {
         Ok(Some(s))
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         self.decoder
             .reinit()
@@ -341,6 +344,7 @@ impl TransportDecompressor {
         }
     }
 
+    #[allow(dead_code)]
     fn reset(&mut self) -> Result<(), GatewayError> {
         match self {
             TransportDecompressor::None(d) => d.reset(),
