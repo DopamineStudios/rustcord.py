@@ -1190,6 +1190,16 @@ mod tests {
         assert_eq!(res.unwrap(), large_msg);
     }
 
+    #[test]
+    fn test_zstd_stream_decompressor_buffer_growth_large() {
+        let mut decompressor = TransportDecompressor::new(Some("zstd-stream")).unwrap();
+        let large_msg = format!("{{\"op\":0,\"t\":\"READY\",\"d\":{{\"large_field\":\"{}\"}}}}", "Z".repeat(128000));
+        let compressed = zstd::stream::encode_all(large_msg.as_bytes(), 3).unwrap();
+        let res = decompressor.decompress(&compressed).unwrap();
+        assert!(res.is_some());
+        assert_eq!(res.unwrap(), large_msg);
+    }
+
     #[tokio::test]
     async fn test_gateway_zstd_stream_multi_frame_continuity() {
         use std::io::Write;
