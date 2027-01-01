@@ -262,7 +262,7 @@ mod tests {
         }
         let max = delays.iter().cloned().fold(0.0_f64, f64::max);
         let min = delays.iter().cloned().fold(f64::INFINITY, f64::min);
-        assert!(max - min > 0.0 || delays.len() == 1);
+        assert!(max - min > 0.0, "expected non-constant jitter across 20 backoff samples");
         
         backoff.reset();
         let first_delay_after_reset = backoff.delay();
