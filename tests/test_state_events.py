@@ -163,12 +163,12 @@ async def test_chunk_request_process_and_clear() -> None:
 
     state.process_chunk_requests(100, req0.nonce, [m2], complete=True)  # type: ignore[list-item]
     assert req0.nonce not in state._chunk_requests
-    assert await req0.wait() == [m1, m2]
+    assert await asyncio.wait_for(req0.wait(), timeout=2.0) == [m1, m2]
 
     # clear_chunk_requests scoped by shard_id resolves pending futures on that shard only
     state.clear_chunk_requests(shard_id=1)
     assert req1.nonce not in state._chunk_requests
-    assert await req1.wait() == []
+    assert await asyncio.wait_for(req1.wait(), timeout=2.0) == []
 
 
 def test_store_user_no_intents_and_reinsertion_safety() -> None:
