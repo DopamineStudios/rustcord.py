@@ -163,12 +163,17 @@ class BaseFlags(_rustcord.PyBitFlags):
 
     __slots__ = ()
 
-    def __init__(self, **kwargs: bool):
-        super().__init__(self.DEFAULT_VALUE)
+    def __new__(cls, **kwargs: bool) -> Self:
+        self = super().__new__(cls)
+        self.value = cls.DEFAULT_VALUE
         for key, value in kwargs.items():
-            if key not in self.VALID_FLAGS:
+            if key not in cls.VALID_FLAGS:
                 raise TypeError(f"{key!r} is not a valid flag name.")
             setattr(self, key, value)
+        return self
+
+    def __init__(self, **kwargs: bool) -> None:
+        pass
 
     @classmethod
     def _from_value(cls, value: int) -> Self:

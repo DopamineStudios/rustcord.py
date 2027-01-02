@@ -534,4 +534,98 @@ mod tests {
         );
         assert!(client.buckets.contains_key("hash123:42"));
     }
+
+    #[tokio::test]
+    async fn test_http_global_ratelimit_and_preemptive_bucket_timeout() {
+        let base_url = spawn_server(|req, _| {
+            if req.starts_with("GET /global ") {
+                "HTTP/1.1 429 Too Many Requests\r\nretry-after: 0.25\r\nx-ratelimit-global: true\r\nContent-Length: 0\r\n\r\n".to_string()
+            } else {
+                "HTTP/1.1 200 OK\r\nx-ratelimit-bucket: bkt1\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset-after: 1.5\r\nContent-Length: 2\r\n\r\nok".to_string()
+            }
+        })
+        .await;
+
+        let client = HttpClient::with_base_url(base_url).unwrap();
+
+        // Global 429 with non-JSON body falls back to retry-after header and exceeds max_ratelimit_timeout.
+        let global_err = client
+            .request("GET", "/global", None, None, None, Some("g"), Some(""), Some(0.05))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            global_err,
+            HttpError::RateLimited {
+                global: true,
+                ..
+            }
+        ));
+
+        // Exhausted bucket sets remaining=0, reset_after=1.5s; second call hits pre-emptive wait timeout.
+        let first = client
+            .request("GET", "/bucketed", None, None, None, Some("GET /b"), Some("1"), None)
+            .await
+            .unwrap();
+        assert_eq!(first.as_deref(), Some("ok"));
+
+        let preempt_err = client
+            .request(
+                "GET",
+                "/bucketed",
+                None,
+                None,
+                None,
+                Some("GET /b"),
+                Some("1"),
+                Some(0.05),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            preempt_err,
+            HttpError::RateLimited {
+                global: false,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_http_429_exhausts_max_retries() {
+        let base_url = spawn_server(|_, _| {
+            let body = r#"{"retry_after":0.01,"global":false}"#;
+            format!(
+                "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            )
+        })
+        .await;
+
+        let client = HttpClient::with_base_url(base_url).unwrap();
+        let err = client
+            .request("GET", "/always-429", None, None, None, None, None, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            HttpError::RateLimited {
+                global: false,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_http_unsupported_method_returns_transport_error() {
+        let client = HttpClient::with_base_url("http://127.0.0.1:1".to_string()).unwrap();
+        let err = client
+            .request("TRACE", "/bad", None, None, None, None, None, None)
+            .await
+            .unwrap_err();
+        match err {
+            HttpError::Transport(msg) => assert!(msg.contains("Unsupported HTTP method")),
+            other => panic!("Expected Transport error, got {:?}", other),
+        }
+    }
 }
