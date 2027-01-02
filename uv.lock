@@ -551,7 +551,7 @@ wheels = [
 
 [[package]]
 name = "rustcord-py"
-version = "2.7.1b10"
+version = "2.7.1b11"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
