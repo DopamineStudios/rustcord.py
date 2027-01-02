@@ -300,7 +300,7 @@ class Activity(BaseActivity):
                 continue
 
             ret[attr] = value
-        ret["type"] = int(self.type)
+        ret["type"] = self.type.value
         if self.emoji:
             ret["emoji"] = self.emoji.to_dict()
         if self.status_display_type:

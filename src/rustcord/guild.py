@@ -477,11 +477,13 @@ class Guild(Hashable):
         self._from_data(data)
 
     def _add_channel(self, channel: GuildChannel, /) -> None:
+        ch_type = channel.type
+        kind = ch_type.value if hasattr(ch_type, "value") else int(ch_type)
         self._state._rust_store.put_channel_obj(
             channel.id,
             self.id,
             channel.name,
-            int(channel.type),
+            kind,
             channel,
         )
 
