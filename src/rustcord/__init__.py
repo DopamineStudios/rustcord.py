@@ -21,7 +21,7 @@ __title__ = "rustcord"
 __author__ = "smitewashere"
 __license__ = "MIT"
 __copyright__ = "Copyright 2015-present Rapptz, Rustcord Contributors"
-__version__ = "2.7.1b9"
+__version__ = "2.7.1b10"
 
 __path__ = __import__("pkgutil").extend_path(__path__, __name__)
 
@@ -92,7 +92,7 @@ class VersionInfo(NamedTuple):
     serial: int
 
 
-version_info: VersionInfo = VersionInfo(major=2, minor=7, micro=1, releaselevel="beta", serial=9)
+version_info: VersionInfo = VersionInfo(major=2, minor=7, micro=1, releaselevel="beta", serial=10)
 
 logging.getLogger(__name__).addHandler(logging.NullHandler())
 
