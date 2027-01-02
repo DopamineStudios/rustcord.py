@@ -24,6 +24,7 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "discord-py>=2.7.1",
     "websockets>=17.4",
+    "pytest-timeout>=2.4.0",
 ]
 
 [build-system]
@@ -70,3 +71,4 @@ addopts = "-n auto --cov=src -ra -q"
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
+timeout = 60
