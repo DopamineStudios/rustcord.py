@@ -297,3 +297,27 @@ def test_remove_guild_evicts_thread_messages() -> None:
     assert state._rust_store.message_count() == 0
     assert state._rust_store.message_order_count() == 0
 
+
+def test_state_store_gc_cycle_traversal_and_clear() -> None:
+    import weakref
+
+    class CyclicObj:
+        def __init__(self) -> None:
+            self.self_ref: CyclicObj | None = self
+
+    store = rust_ext.StateStore(max_messages=5)
+    cyclic = CyclicObj()
+    weak_cyclic = weakref.ref(cyclic)
+    weak_store = weakref.ref(store)
+
+    # Create a reference cycle between StateStore and CyclicObj
+    cyclic.store_ref = store  # type: ignore[attr-defined]
+    store.put_guild_obj(9001, "Cyclic Guild", 1, cyclic)
+
+    del cyclic
+    del store
+    gc.collect()
+
+    assert weak_cyclic() is None
+    assert weak_store() is None
+

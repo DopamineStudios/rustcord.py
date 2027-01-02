@@ -7,7 +7,7 @@ use rustcord_core::state::{
 };
 use std::sync::Arc;
 
-#[pyclass(subclass, module = "rustcord._rustcord", name = "StateStore")]
+#[pyclass(subclass, weakref, module = "rustcord._rustcord", name = "StateStore")]
 #[derive(Clone)]
 pub struct PyStateStore {
     inner: Arc<StateStore>,
