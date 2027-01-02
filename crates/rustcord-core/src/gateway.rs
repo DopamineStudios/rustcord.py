@@ -1461,4 +1461,117 @@ mod tests {
 
         server.await.unwrap();
     }
+
+    #[tokio::test]
+    async fn test_gateway_heartbeat_timeout_emits_timeout_event() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let hello =
+                serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 50 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+            // Drain incoming heartbeats without sending HEARTBEAT_ACK so max_timeout triggers.
+            while let Some(Ok(msg)) = ws.next().await {
+                if matches!(msg, WsMessage::Close(_)) {
+                    break;
+                }
+            }
+        });
+
+        let client = GatewayClient::connect(&format!("ws://{}", addr), 1.0)
+            .await
+            .unwrap();
+        let hello_ev = client.recv_event().await;
+        assert!(matches!(hello_ev, Some(GatewayEvent::Hello { .. })));
+
+        let timeout_ev = tokio::time::timeout(Duration::from_secs(5), client.recv_event())
+            .await
+            .expect("timed out waiting for GatewayEvent::Timeout");
+        assert!(matches!(timeout_ev, Some(GatewayEvent::Timeout)));
+        assert!(!client.is_open());
+        assert_eq!(client.close_code(), Some(4000));
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_corrupt_zlib_stream_closes_with_4000() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let hello =
+                serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+            let _ = ws.next().await; // initial heartbeat
+            // Corrupt zlib payload ending with Z_SYNC_FLUSH suffix 0x00 0x00 0xff 0xff
+            let corrupt_frame = vec![0xde, 0xad, 0xbe, 0xef, 0x00, 0x00, 0xff, 0xff];
+            ws.send(WsMessage::Binary(corrupt_frame)).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        });
+
+        let client = GatewayClient::connect_with_compression(
+            &format!("ws://{}", addr),
+            5.0,
+            Some("zlib-stream"),
+            120,
+            60.0,
+        )
+        .await
+        .unwrap();
+        let _ = client.recv_event().await; // HELLO
+        let ev = client.recv_event().await;
+        match ev {
+            Some(GatewayEvent::Closed {
+                code,
+                can_reconnect,
+                ..
+            }) => {
+                assert_eq!(code, 4000);
+                assert!(can_reconnect);
+                assert!(!client.is_open());
+            }
+            other => panic!("Expected Closed(4000), got {:?}", other),
+        }
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_gateway_send_after_close_returns_closed_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let hello =
+                serde_json::json!({ "op": 10, "d": { "heartbeat_interval": 60000 } }).to_string();
+            ws.send(WsMessage::Text(hello)).await.unwrap();
+            let _ = ws.next().await;
+        });
+
+        let client = GatewayClient::connect(&format!("ws://{}", addr), 5.0)
+            .await
+            .unwrap();
+        let _ = client.recv_event().await; // HELLO
+        client.close(1000, "done".to_string()).await;
+        assert!(!client.is_open());
+
+        let err_text = client.send_text("{\"op\":1}".to_string()).await.unwrap_err();
+        assert!(matches!(err_text, GatewayError::Closed { code: 1000, .. }));
+
+        let err_hb = client
+            .send_heartbeat("{\"op\":1}".to_string())
+            .await
+            .unwrap_err();
+        assert!(matches!(err_hb, GatewayError::Closed { code: 1000, .. }));
+
+        server.await.unwrap();
+    }
 }
