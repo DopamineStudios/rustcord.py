@@ -32,6 +32,8 @@ propcache==0.5.4
     #   yarl
 requests==2.34.2
     # via rustcord-py
+typing-extensions==4.16.0
+    # via rustcord-py
 urllib3==2.8.1
     # via requests
 yarl==1.25.1
