@@ -134,3 +134,126 @@ async def test_autosharded_client_init_and_manual_launch(monkeypatch):
     await client.launch_shards()
     assert launched == [(0, True)]
     assert client._coordinator.max_concurrency() == 1
+
+
+@pytest.mark.asyncio
+async def test_shard_worker_reidentify_and_reconnect(monkeypatch) -> None:
+    from rustcord.gateway import ReconnectWebSocket
+
+    class MockClient:
+        def __init__(self) -> None:
+            self._coordinator = _rustcord.ShardCoordinator(1)
+            self._reconnect = True
+            self._closed = False
+            self.loop = asyncio.get_running_loop()
+            self.dispatched: list[tuple[str, tuple]] = []
+
+        def is_closed(self) -> bool:
+            return self._closed
+
+        def dispatch(self, event: str, *args) -> None:
+            self.dispatched.append((event, args))
+
+    class MockWs:
+        def __init__(self, poll_side_effect) -> None:
+            self.shard_id = 0
+            self.gateway = "wss://gateway.discord.gg/"
+            self.session_id = "sess-1"
+            self.sequence = 10
+            self._effects = list(poll_side_effect)
+
+        async def poll_event(self) -> None:
+            effect = self._effects.pop(0)
+            if isinstance(effect, BaseException):
+                raise effect
+
+        async def close(self, code: int = 1000) -> None:
+            pass
+
+    queued = []
+    client = MockClient()
+
+    # 1. ReconnectWebSocket(resume=True) -> EventType.resume; resume=False -> EventType.identify
+    shard_resume = Shard(MockWs([ReconnectWebSocket(0, resume=True)]), client, queued.append)
+    await shard_resume.worker()
+    assert queued[-1].type == EventType.resume
+
+    shard_ident = Shard(MockWs([ReconnectWebSocket(0, resume=False)]), client, queued.append)
+    await shard_ident.worker()
+    assert queued[-1].type == EventType.identify
+
+    # 2. Unexpected Exception -> EventType.terminate
+    shard_err = Shard(MockWs([RuntimeError("boom")]), client, queued.append)
+    await shard_err.worker()
+    assert queued[-1].type == EventType.terminate
+    assert isinstance(queued[-1].error, RuntimeError)
+
+    # 3. CancelledError -> exits cleanly without queueing
+    count_before = len(queued)
+    shard_cancel = Shard(MockWs([asyncio.CancelledError()]), client, queued.append)
+    await shard_cancel.worker()
+    assert len(queued) == count_before
+
+    # 4. reidentify handling ReconnectWebSocket and unexpected errors
+    async def raise_reconnect(*_args, **_kwargs):
+        raise ReconnectWebSocket(0, resume=False)
+
+    monkeypatch.setattr("rustcord.shard.DiscordWebSocket.from_client", raise_reconnect)
+    await shard_resume.reidentify(ReconnectWebSocket(0, resume=True))
+    assert queued[-1].type == EventType.identify
+
+    async def raise_runtime(*_args, **_kwargs):
+        raise RuntimeError("fatal-reconnect")
+
+    monkeypatch.setattr("rustcord.shard.DiscordWebSocket.from_client", raise_runtime)
+    await shard_resume.reconnect()
+    assert queued[-1].type == EventType.terminate
+
+
+@pytest.mark.asyncio
+async def test_autosharded_client_auto_discovery_and_connect_events(monkeypatch) -> None:
+    from rustcord.errors import PrivilegedIntentsRequired
+    from rustcord.shard import EventItem
+
+    client = AutoShardedClient(intents=Intents.default())
+
+    async def fake_get_bot_gateway():
+        return 4, "wss://gateway.discord.gg/", {"max_concurrency": 2}
+
+    launched: list[tuple[str, int, bool]] = []
+
+    async def fake_launch_shard(gateway, shard_id: int, *, initial: bool = False) -> None:
+        launched.append((str(gateway), shard_id, initial))
+
+    monkeypatch.setattr(client.http, "get_bot_gateway", fake_get_bot_gateway)
+    monkeypatch.setattr(client, "launch_shard", fake_launch_shard)
+
+    await client.launch_shards()
+    assert client.shard_count == 4
+    assert client._coordinator.max_concurrency() == 2
+    assert sorted(sid for _, sid, _ in launched) == [0, 1, 2, 3]
+    assert any(sid == 0 and init is True for _, sid, init in launched)
+
+    # Test connect() EventType.close with 4014 -> PrivilegedIntentsRequired
+    await client._async_setup_hook()
+    fake_shard = type("FakeShard", (), {"id": 2})()
+
+    async def noop_launch_shards() -> None:
+        return None
+
+    async def noop_close() -> None:
+        return None
+
+    monkeypatch.setattr(client, "launch_shards", noop_launch_shards)
+    monkeypatch.setattr(client, "close", noop_close)
+
+    client._AutoShardedClient__queue.put_nowait(
+        EventItem(EventType.close, fake_shard, ConnectionClosed(None, shard_id=2, code=4014))
+    )
+    with pytest.raises(PrivilegedIntentsRequired) as exc_info:
+        await client.connect(reconnect=True)
+    assert exc_info.value.shard_id == 2
+
+    # Test connect() EventType.clean_close returns cleanly
+    client._AutoShardedClient__queue.put_nowait(EventItem(EventType.clean_close, None, None))
+    await client.connect(reconnect=True)

@@ -239,23 +239,33 @@ async def test_discord_websocket_from_client_compression_negotiation() -> None:
     server = await asyncio.start_server(_on_conn, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     async with server:
+
         class DummyHttp:
             token = "Bot test"
+
         class DummyState:
             heartbeat_timeout = 60.0
             shard_count = 1
             parsers = {"READY": lambda d: None}
-            async def call_hooks(self, *args, **kwargs): pass
-            def _update_references(self, ws): pass
+
+            async def call_hooks(self, *args, **kwargs):
+                pass
+
+            def _update_references(self, ws):
+                pass
+
             _activity = None
             _status = None
             _intents = None
+
         class DummyClient:
             http = DummyHttp()
             _connection = DummyState()
             loop = asyncio.get_running_loop()
             _enable_debug_events = False
-            def dispatch(self, *args, **kwargs): pass
+
+            def dispatch(self, *args, **kwargs):
+                pass
 
         client = DummyClient()
         gateway_url = yarl.URL(f"ws://127.0.0.1:{port}")
@@ -325,28 +335,43 @@ async def test_from_client_default_gateway_fallback_on_5xx() -> None:
     DiscordWebSocket.DEFAULT_GATEWAY = yarl.URL(f"ws://127.0.0.1:{port_default}")
 
     try:
+
         class DummyHttp:
             token = "Bot test"
+
         class DummyState:
             heartbeat_timeout = 60.0
             shard_count = 1
             parsers = {"READY": lambda d: None}
-            async def call_hooks(self, *args, **kwargs): pass
-            def _update_references(self, ws): pass
+
+            async def call_hooks(self, *args, **kwargs):
+                pass
+
+            def _update_references(self, ws):
+                pass
+
             _activity = None
             _status = None
             _intents = None
+
         class DummyClient:
             http = DummyHttp()
             _connection = DummyState()
             loop = asyncio.get_running_loop()
             _enable_debug_events = False
-            def dispatch(self, *args, **kwargs): pass
+
+            def dispatch(self, *args, **kwargs):
+                pass
 
         client = DummyClient()
         non_default_url = yarl.URL(f"ws://127.0.0.1:{port_502}")
         ws = await DiscordWebSocket.from_client(
-            client, gateway=non_default_url, session="old-sess", sequence=42, resume=True, compress=True
+            client,
+            gateway=non_default_url,
+            session="old-sess",
+            sequence=42,
+            resume=True,
+            compress=True,
         )
         assert ws.gateway == DiscordWebSocket.DEFAULT_GATEWAY
         await ws.poll_event()  # HEARTBEAT_ACK
@@ -373,23 +398,33 @@ async def test_from_client_no_fallback_on_4xx_or_when_already_default() -> None:
     port_403 = server_403.sockets[0].getsockname()[1]
 
     try:
+
         class DummyHttp:
             token = "Bot test"
+
         class DummyState:
             heartbeat_timeout = 60.0
             shard_count = 1
             parsers = {}
-            async def call_hooks(self, *args, **kwargs): pass
-            def _update_references(self, ws): pass
+
+            async def call_hooks(self, *args, **kwargs):
+                pass
+
+            def _update_references(self, ws):
+                pass
+
             _activity = None
             _status = None
             _intents = None
+
         class DummyClient:
             http = DummyHttp()
             _connection = DummyState()
             loop = asyncio.get_running_loop()
             _enable_debug_events = False
-            def dispatch(self, *args, **kwargs): pass
+
+            def dispatch(self, *args, **kwargs):
+                pass
 
         client = DummyClient()
         url_403 = yarl.URL(f"ws://127.0.0.1:{port_403}")
@@ -428,6 +463,7 @@ async def test_close_codes_and_shard_info_is_closed() -> None:
 
         shard_stub = ShardStub(ws)
         from rustcord.shard import ShardInfo
+
         shard_info = ShardInfo(shard_stub, 4)
 
         assert shard_info.is_closed() is False
@@ -442,3 +478,43 @@ async def test_close_codes_and_shard_info_is_closed() -> None:
         assert closed_exc.value.reason == "Authentication failed"
         assert closed_exc.value.shard_id == 2
         assert shard_info.is_closed() is True
+
+
+@pytest.mark.asyncio
+async def test_discord_websocket_wait_for_predicate_and_result() -> None:
+    class FakeSocket:
+        closed = False
+
+    ws = DiscordWebSocket(FakeSocket(), loop=asyncio.get_running_loop())
+    ws.shard_id = 0
+    ws._discord_parsers = {}
+
+    fut = ws.wait_for(
+        "GUILD_MEMBERS_CHUNK",
+        lambda d: d.get("nonce") == "target",
+        result=lambda d: d["members"],
+    )
+
+    # Non-matching event name or predicate must not resolve the future
+    await ws.received_message(
+        json.dumps(
+            {"op": 0, "s": 1, "t": "GUILD_MEMBERS_CHUNK", "d": {"nonce": "other", "members": []}}
+        )
+    )
+    assert not fut.done()
+    assert len(ws._dispatch_listeners) == 1
+
+    # Matching event resolves with transformed result and removes listener
+    await ws.received_message(
+        json.dumps(
+            {
+                "op": 0,
+                "s": 2,
+                "t": "GUILD_MEMBERS_CHUNK",
+                "d": {"nonce": "target", "members": [1, 2]},
+            }
+        )
+    )
+    assert fut.done()
+    assert await fut == [1, 2]
+    assert len(ws._dispatch_listeners) == 0
